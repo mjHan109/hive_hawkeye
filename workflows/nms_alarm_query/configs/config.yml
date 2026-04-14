@@ -1,0 +1,138 @@
+# Single NAT workflow config: tools + react_agent + one LLM.
+# Hive (orchestration / failure handling) is separate from this file — it does not replace
+# the LLM below. `nat serve` still needs an LLM for `react_agent` tool-calling unless you
+# change the workflow type. Point `agent_llm` at your OpenAI-compatible endpoint via env.
+
+llms:
+  agent_llm:
+    _type: openai
+    model_name: gpt-4o-mini
+    temperature: 0.0
+    max_tokens: 2048
+    max_retries: 0
+    retry_on_status_codes: [500, 502, 503, 504]
+    retry_on_errors: []
+
+functions:
+  get_recent_critical_alarms:
+    _type: get_recent_critical_alarms
+    critical_event_level: 1
+    default_limit: 10
+    max_limit: 100
+    max_offset: 10000
+
+  get_recent_critical_alarms_per_mch:
+    _type: get_recent_critical_alarms_per_mch
+    critical_event_level: 1
+    default_per_mch_limit: 10
+    max_per_mch_limit: 100
+
+  list_unrecovered_critical_alarms:
+    _type: list_unrecovered_critical_alarms
+    critical_event_level: 1
+    max_rows: 500
+
+  count_critical_alarms_by_equipment_type:
+    _type: count_critical_alarms_by_equipment_type
+    critical_event_level: 1
+    max_rows: 200
+
+  aggregate_critical_alarms:
+    _type: aggregate_critical_alarms
+    critical_event_level: 1
+    max_rows: 200
+
+  get_event_uact_history:
+    _type: get_event_uact_history
+    max_rows: 50
+
+  get_notifications_for_event:
+    _type: get_notifications_for_event
+    max_rows: 50
+
+  get_mch_snapshot:
+    _type: get_mch_snapshot
+    max_rows: 100
+
+  get_sys_events_recent:
+    _type: get_sys_events_recent
+    default_hours: 24
+    max_rows: 80
+
+  get_availa_fault_recent:
+    _type: get_availa_fault_recent
+    default_hours: 168
+    max_rows: 100
+
+  get_perf_mch_recent:
+    _type: get_perf_mch_recent
+    default_hours: 6
+    max_rows: 40
+
+  get_recent_critical_alarms_keyset:
+    _type: get_recent_critical_alarms_keyset
+    critical_event_level: 1
+    default_limit: 10
+    max_limit: 100
+
+  get_corr_if_perf:
+    _type: get_corr_if_perf
+    default_before_minutes: 30
+    default_after_minutes: 60
+    max_rows: 120
+
+  get_mail_send_history:
+    _type: get_mail_send_history
+    default_hours: 24
+    max_rows: 100
+
+  get_nms_log_pseudo_trace:
+    _type: get_nms_log_pseudo_trace
+    log_root: ""
+    log_file_globs: []
+    max_lines_per_file: 200000
+    read_timeout_s: 10.0
+    default_window_minutes: 15
+
+workflow:
+  _type: react_agent
+  llm_name: agent_llm
+  tool_names:
+    - get_recent_critical_alarms
+    - get_recent_critical_alarms_per_mch
+    - list_unrecovered_critical_alarms
+    - count_critical_alarms_by_equipment_type
+    - aggregate_critical_alarms
+    - get_event_uact_history
+    - get_notifications_for_event
+    - get_mch_snapshot
+    - get_sys_events_recent
+    - get_availa_fault_recent
+    - get_perf_mch_recent
+    - get_recent_critical_alarms_keyset
+    - get_corr_if_perf
+    - get_mail_send_history
+    - get_nms_log_pseudo_trace
+  # false: text ReAct (Thought / Action / Observation). Use when you see
+  # ReActAgentParsingFailedError / empty LLM output with native tool calling.
+  # true: native OpenAI tool_calls (often best for OpenAI; if 422/empty content, switch to false).
+  use_native_tool_calling: false
+  max_tool_calls: 24
+  verbose: false
+  retry_agent_response_parsing_errors: true
+  parse_agent_response_max_retries: 4
+  tool_call_max_retries: 3
+  additional_instructions: "file://../../../prompts/nms_alarm_react_additional_instructions.md"
+
+general:
+  telemetry:
+    tracing:
+      file_traces:
+        _type: file
+        output_path: ./nat-traces.jsonl
+        project: nms-alarm-query
+        mode: append
+        enable_rolling: true
+        max_file_size: 10485760
+        max_files: 5
+        cleanup_on_init: false

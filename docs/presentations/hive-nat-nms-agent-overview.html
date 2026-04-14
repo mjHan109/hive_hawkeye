@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hive × NAT — NMS 알람 에이전트</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-deep: #07090d;
+      --bg-card: rgba(22, 27, 34, 0.72);
+      --border: rgba(240, 136, 62, 0.35);
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #f0883e;
+      --accent-glow: rgba(240, 136, 62, 0.45);
+      --ok: #3fb950;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Outfit", system-ui, sans-serif;
+      background: var(--bg-deep);
+      color: var(--text);
+      overflow-x: hidden;
+    }
+
+    /* 앰비언트 배경 */
+    .ambient {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% -10%, rgba(240, 136, 62, 0.22), transparent 55%),
+        radial-gradient(ellipse 60% 40% at 100% 30%, rgba(63, 185, 80, 0.08), transparent 45%),
+        radial-gradient(ellipse 50% 35% at 50% 100%, rgba(88, 166, 255, 0.06), transparent 50%),
+        var(--bg-deep);
+    }
+    .ambient::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      opacity: 0.04;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    .deck {
+      position: relative;
+      z-index: 1;
+      height: 100vh;
+      overflow-y: auto;
+      scroll-snap-type: y mandatory;
+      scroll-padding-top: 0;
+    }
+
+    .slide-panel {
+      min-height: 100vh;
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: clamp(1.5rem, 4vw, 3rem) clamp(1.25rem, 5vw, 4rem);
+      position: relative;
+    }
+
+    .slide-panel::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 15%;
+      bottom: 15%;
+      width: 4px;
+      background: linear-gradient(180deg, var(--accent), transparent 90%);
+      border-radius: 4px;
+      opacity: 0.9;
+    }
+
+    .slide-inner {
+      max-width: 880px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 1rem;
+      animation: fadeUp 0.7s ease both;
+    }
+
+    h1 {
+      font-family: "Noto Serif KR", serif;
+      font-size: clamp(1.75rem, 4.2vw, 2.65rem);
+      font-weight: 700;
+      line-height: 1.22;
+      margin: 0 0 1rem;
+      animation: fadeUp 0.75s ease 0.06s both;
+    }
+
+    h2 {
+      font-family: "Noto Serif KR", serif;
+      font-size: clamp(1.2rem, 2.4vw, 1.55rem);
+      font-weight: 700;
+      margin: 0 0 1.1rem;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    h2 .num {
+      font-family: "Outfit", sans-serif;
+      font-size: 0.65em;
+      font-weight: 600;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 0.15em 0.45em;
+      border-radius: 4px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(48, 54, 61, 0.8);
+      border-radius: 14px;
+      padding: clamp(1.25rem, 3vw, 1.85rem);
+      box-shadow:
+        0 0 0 1px rgba(255,255,255,0.03) inset,
+        0 24px 48px rgba(0,0,0,0.35);
+    }
+
+    .subtitle {
+      font-size: 1.05rem;
+      color: var(--muted);
+      line-height: 1.6;
+      max-width: 40em;
+      animation: fadeUp 0.8s ease 0.12s both;
+    }
+
+    p { margin: 0 0 1rem; line-height: 1.7; }
+    ul { margin: 0; padding-left: 1.15rem; }
+    li { margin-bottom: 0.5rem; line-height: 1.55; }
+
+    .callout {
+      margin-top: 1rem;
+      padding: 1rem 1.15rem;
+      border-radius: 10px;
+      background: rgba(240, 136, 62, 0.1);
+      border-left: 3px solid var(--accent);
+      font-size: 0.95rem;
+    }
+
+    code {
+      font-family: ui-monospace, "Cascadia Code", monospace;
+      font-size: 0.86em;
+      background: rgba(1, 4, 9, 0.65);
+      padding: 0.12em 0.38em;
+      border-radius: 5px;
+      border: 1px solid rgba(48, 54, 61, 0.9);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      border: 1px solid rgba(48, 54, 61, 0.95);
+      padding: 0.65rem 0.75rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: rgba(33, 38, 45, 0.95);
+      color: var(--muted);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    /* 플로우 다이어그램 */
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      align-items: stretch;
+      margin: 1rem 0;
+    }
+    .flow-step {
+      flex: 1 1 140px;
+      min-width: 120px;
+      padding: 0.75rem 0.85rem;
+      border-radius: 10px;
+      background: rgba(1, 4, 9, 0.55);
+      border: 1px solid rgba(63, 185, 80, 0.25);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      position: relative;
+      animation: fadeUp 0.6s ease both;
+    }
+    .flow-step strong {
+      display: block;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ok);
+      margin-bottom: 0.35rem;
+    }
+    .flow-step.hive { border-color: rgba(240, 136, 62, 0.45); }
+    .flow-step.hive strong { color: var(--accent); }
+    .flow-step.mcp { border-color: rgba(88, 166, 255, 0.35); }
+    .flow-step.mcp strong { color: #58a6ff; }
+    .flow-step.nat { border-color: rgba(63, 185, 80, 0.4); }
+    .flow-arrow {
+      flex: 0 0 auto;
+      align-self: center;
+      color: var(--muted);
+      font-size: 1.1rem;
+      opacity: 0.7;
+    }
+    @media (max-width: 640px) {
+      .flow-arrow { display: none; }
+    }
+
+    .slide-panel .card > *:first-child { animation: fadeUp 0.55s ease both; }
+    .slide-panel .card > *:nth-child(2) { animation: fadeUp 0.6s ease 0.08s both; }
+    .slide-panel .card > *:nth-child(3) { animation: fadeUp 0.65s ease 0.14s both; }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 하단 내비 */
+    .nav-dots {
+      position: fixed;
+      right: clamp(0.75rem, 2vw, 1.25rem);
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .nav-dots a {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: rgba(139, 148, 158, 0.45);
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 0.2s, background 0.2s;
+    }
+    .nav-dots a:hover,
+    .nav-dots a:focus-visible {
+      background: var(--accent);
+      transform: scale(1.35);
+      outline: none;
+    }
+
+    .hint {
+      position: fixed;
+      bottom: 1rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      font-size: 0.72rem;
+      color: var(--muted);
+      opacity: 0.65;
+      letter-spacing: 0.04em;
+    }
+
+    footer.slide-panel {
+      min-height: auto;
+      padding-bottom: 4rem;
+    }
+    footer.slide-panel::before { display: none; }
+    footer .slide-inner {
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    @media print {
+      .ambient, .nav-dots, .hint { display: none !important; }
+      .deck { height: auto; overflow: visible; }
+      .slide-panel { min-height: auto; page-break-inside: avoid; }
+      body { background: #fff; color: #111; }
+      .card { background: #f6f8fa; border-color: #ddd; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <nav class="nav-dots" aria-label="슬라이드 이동">
+    <a href="#s0" title="표지"></a>
+    <a href="#s1" title="요약"></a>
+    <a href="#s2" title="역할"></a>
+    <a href="#s3" title="흐름"></a>
+    <a href="#s4" title="구성"></a>
+    <a href="#s5" title="실행"></a>
+    <a href="#s6" title="메시지"></a>
+    <a href="#s7" title="문서"></a>
+  </nav>
+  <p class="hint" aria-hidden="true">스크롤 또는 우측 점 · 화살표로 슬라이드 이동</p>
+
+  <main class="deck" id="deck">
+    <section class="slide-panel" id="s0">
+      <div class="slide-inner">
+        <p class="tag">hive_proj · Option 2</p>
+        <h1>Hive가 “스스로” 움직이는 것처럼 보일 때,<br />실제로 일어나는 일</h1>
+        <p class="subtitle">
+          NMS 알람 조회·요약 에이전트 예시 — <strong>그래프 오케스트레이션</strong>,
+          <strong>NAT(도구 실행)</strong>, <strong>MCP 브리지</strong>
+        </p>
+      </div>
+    </section>
+
+    <section class="slide-panel" id="s1">
+      <div class="slide-inner card">
+        <h2><span class="num">01</span> 한 줄 요약</h2>
+        <p>
+          <strong>Hive</strong>는 미리 정의한 <strong>노드(단계) 그래프</strong>를 따라가며, 각 노드에서
+          LLM이 프롬프트·도구 호출·출력(<code>set_output</code>)을 수행합니다.
+          “혼자 오케스트레이션”처럼 보이는 것은 <strong>워커가 그래프 규칙에 따라 다음 노드로 넘기기 때문</strong>입니다.
+        </p>
+        <div class="callout">
+          DB 조회·실제 툴 실행은 <strong>NAT</strong>(<code>nat serve</code>, ReAct)에서 하고,
+          Hive는 <strong>질의 정리 → NAT 호출 → 한국어 응답</strong>과 <strong>재시도·실패 분기</strong>를 담당합니다.
+        </div>
+      </div>
+    </section>
+
+    <section class="slide-panel" id="s2">
+      <div class="slide-inner card">
+        <h2><span class="num">02</span> 역할 분리 (Option 2)</h2>
+        <table>
+          <thead>
+            <tr><th>층</th><th>주요 책임</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Hive</strong></td>
+              <td>오케스트레이션, 타임아웃·재시도, 진입점(채팅·웹훅), 한국어 요약 정책</td>
+            </tr>
+            <tr>
+              <td><strong>NAT</strong></td>
+              <td><code>@register_function</code> 도구 실행, NMS DB/API, <code>nat serve</code> HTTP API</td>
+            </tr>
+            <tr>
+              <td><strong>연결</strong></td>
+              <td><code>nat_chat</code> → <code>nat_mcp_server.py</code>(STDIO) → NAT</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="slide-panel" id="s3">
+      <div class="slide-inner card">
+        <h2><span class="num">03</span> 데이터 흐름</h2>
+        <div class="flow" role="img" aria-label="데이터 흐름">
+          <div class="flow-step hive"><strong>Hive</strong> intake · 질의 정리</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step hive"><strong>Hive</strong> nat-query · <code>nat_chat</code></div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step mcp"><strong>MCP</strong> nat_mcp_server · HTTP</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step nat"><strong>NAT</strong> ReAct · 도구·DB</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step hive"><strong>Hive</strong> respond</div>
+        </div>
+        <p class="callout" style="margin-top:0.5rem;font-size:0.9rem;">
+          422·파싱 오류 등은 NAT 측 일시 문제일 수 있으며, Hive <strong>재시도</strong>가 흡수할 수 있습니다.
+        </p>
+      </div>
+    </section>
+
+    <section class="slide-panel" id="s4">
+      <div class="slide-inner card">
+        <h2><span class="num">04</span> nms_alarm_agent</h2>
+        <ul>
+          <li><strong>그래프</strong>: <code>intake</code> → <code>nat-query</code> → <code>respond</code> / 오류 안내</li>
+          <li><strong>MCP</strong>: <code>mcp_servers.json</code> + <code>nat_mcp_server.py --stdio</code></li>
+          <li><strong>재시도</strong>: <code>max_retries</code> (예: 최대 3회)</li>
+          <li><strong>제약</strong>: 민감 정보는 로그에 남기지 않음</li>
+        </ul>
+        <p style="margin:0;font-size:0.92rem;color:var(--muted);">템플릿: <code>hive/examples/templates/nms_alarm_agent/</code></p>
+      </div>
+    </section>
+
+    <section class="slide-panel" id="s5">
+      <div class="slide-inner card">
+        <h2><span class="num">05</span> 실행 방법 (로컬)</h2>
+        <ul>
+          <li><strong>NAT</strong>: <code>nat serve --config_file configs/config.yml --host 0.0.0.0 --port 8080</code></li>
+          <li><strong>환경</strong>: <code>NAT_BASE_URL</code> (기본 <code>http://127.0.0.1:8080</code>)</li>
+          <li><strong>Hive</strong>: <code>hive/quickstart.sh</code></li>
+          <li><strong>경로</strong>: <code>agent.json</code> · <code>mcp_servers.json</code> ↔ <code>nat_mcp_server.py</code></li>
+        </ul>
+        <div class="callout">NAT 응답이 수 초면 <strong>타임아웃</strong>과 맞물릴 수 있음 — 재시도·타임아웃 함께 조정.</div>
+      </div>
+    </section>
+
+    <section class="slide-panel" id="s6">
+      <div class="slide-inner card">
+        <h2><span class="num">06</span> 발표에서 말할 핵심</h2>
+        <ul>
+          <li>Hive는 만능 단일 AI가 아니라 <strong>그래프 + 노드별 LLM·도구</strong>이다.</li>
+          <li>도메인 데이터는 <strong>NAT</strong>, Hive는 <strong>언제 부를지·실패 시 어떻게 말할지</strong>.</li>
+          <li>MCP는 <strong>도구 경계 표준화</strong> — HTTP NAT를 그대로 노출.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="slide-panel" id="s7">
+      <div class="slide-inner">
+        <code>docs/hive-nat-option2-analysis-and-claude-setup.md</code> ·
+        <code>docs/hive-nat-integration-roadmap.md</code> ·
+        <code>CLAUDE.md</code><br />
+        생성 2026-04-13 · 브라우저 인쇄로 PDF 가능
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var deck = document.getElementById("deck");
+      var panels = [].slice.call(document.querySelectorAll(".slide-panel"));
+      var index = 0;
+
+      function go(i) {
+        i = Math.max(0, Math.min(panels.length - 1, i));
+        index = i;
+        panels[i].scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      document.addEventListener("keydown", function (e) {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === " ") {
+          e.preventDefault();
+          go(index + 1);
+        } else if (e.key === "ArrowUp" || e.key === "PageUp") {
+          e.preventDefault();
+          go(index - 1);
+        }
+      });
+
+      var io = new IntersectionObserver(
+        function (entries) {
+          entries.forEach(function (en) {
+            if (en.isIntersecting) {
+              var i = panels.indexOf(en.target);
+              if (i >= 0) index = i;
+            }
+          });
+        },
+        { root: deck, threshold: 0.5 }
+      );
+      panels.forEach(function (p) { io.observe(p); });
+    })();
+  </script>
+</body>
+</html>

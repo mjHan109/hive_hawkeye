@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip show:*)",
+      "Bash(nat --version)",
+      "Bash(nat --help)",
+      "Bash(pip list:*)",
+      "Bash(pip install:*)",
+      "Bash(nat validate:*)"
+    ]
+  }
+}

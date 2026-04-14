@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nms-alarm-query-workflow"
+version = "0.1.0"
+description = "NeMo Agent Toolkit workflow: NMS alarm query tools (critical level 5, 24h window)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2",
+    "python-dotenv>=1.0",
+    "sqlalchemy>=2.0",
+    "pymysql>=1.1",
+]
+# nvidia-nat 는 별도 설치(예: nemo-agent-toolkit 소스 editable). 이 패키지는 NAT 런타임과 함께 사용한다.
+# Oracle 등 다른 DB는 optional-dependencies.oracle 참고.
+
+[project.optional-dependencies]
+mysql = ["pymysql>=1.1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.entry-points."nat.components"]
+nms_alarm_query = "nms_alarm_query.register"

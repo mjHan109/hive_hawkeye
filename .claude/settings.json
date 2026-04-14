@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": ["Bash(rm -rf *)"],
+    "allow": [
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "Bash(cd *)",
+      "Bash(ls *)",
+      "Bash(mkdir *)",
+      "Bash(go build:*)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git status*)",
+      "Bash(git log*)",
+      "Bash(git diff*)",
+      "Bash(git checkout -b *)",
+      "Bash(docker ps*)",
+      "Bash(ls:*)"
+    ]
+  },
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+    "CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY": "10",
+    "CLAUDE_AUTO_BACKGROUND_TASKS": "1"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "eval \"$(conda shell.bash hook 2>/dev/null)\" && conda activate py311 && echo \"export PATH=\\\"$CONDA_PREFIX/bin:$PATH\\\"\" > \"$CLAUDE_ENV_FILE\"",
+            "timeout": 120,
+            "statusMessage": "conda activate py311"
+          }
+        ]
+      }
+    ]
+  }
+}

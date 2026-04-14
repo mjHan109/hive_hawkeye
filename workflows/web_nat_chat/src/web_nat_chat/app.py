@@ -1,0 +1,329 @@
+"""aiohttp: 정적 UI + POST /api/chat → NAT."""
+
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import logging
+import os
+import time
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+from aiohttp import web
+
+from web_nat_chat import config as config_module
+from web_nat_chat.config import error_log_root
+from web_nat_chat.config import nat_base_url
+from web_nat_chat.config import nat_chat_path
+from web_nat_chat.config import nat_chat_temperature
+from web_nat_chat.config import web_chat_display_model
+from web_nat_chat.config import web_port
+
+logger = logging.getLogger(__name__)
+
+# 파일 로그 한 줄 최대(비정상적으로 큰 NAT 본문 방지)
+_ERROR_LOG_BODY_MAX = 64_000
+
+
+def _resolve_display_model(body: dict) -> str | None:
+    """NAT ChatResponse 가 model 을 unknown-model 으로 줄 때 표시용 이름 보강."""
+    m = body.get("model")
+    if m and m not in ("unknown-model", "unknown"):
+        return str(m)
+    choices = body.get("choices")
+    if isinstance(choices, list) and choices:
+        c0 = choices[0]
+        if isinstance(c0, dict):
+            inner = c0.get("model")
+            if inner and inner not in ("unknown-model", "unknown"):
+                return str(inner)
+    fb = web_chat_display_model()
+    if fb:
+        return fb
+    return None
+
+
+def _append_chat_error_log(event: dict) -> None:
+    """날짜별 폴더 아래 ``errors.jsonl`` 에 한 줄(JSON) 추가. 실패해도 요청 처리는 계속."""
+    try:
+        now = datetime.now().astimezone()
+        day_dir = error_log_root() / now.strftime("%Y-%m-%d")
+        day_dir.mkdir(parents=True, exist_ok=True)
+        path = day_dir / "errors.jsonl"
+        line = json.dumps(
+            {"ts_iso": now.isoformat(timespec="seconds"), **event},
+            ensure_ascii=False,
+        )
+        with path.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError as e:
+        logger.warning("error log write failed: %s", e)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _listen_host() -> str:
+    """TCP 바인드 주소. ``config.web_host`` 와 동일 규칙을 ``app`` 에서 직접 적용한다.
+
+    구버전 ``config.py`` 가 남아 있어도 listen 이 127 로 고정되지 않도록 한다.
+    """
+    v = os.environ.get("WEB_BIND_LOCAL_ONLY", "").strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return "127.0.0.1"
+    return "0.0.0.0"
+
+
+def _package_version() -> str:
+    try:
+        return importlib.metadata.version("web-nat-chat")
+    except importlib.metadata.PackageNotFoundError:
+        return "dev"
+
+# NAT 컨텍스트 한도 (토큰·지연): 과거 대화가 길면 잘라서 보냄
+MAX_CHAT_MESSAGES = 40
+
+
+def _upstream_error_detail_and_hint(body_text: str) -> tuple[str, str | None]:
+    """NAT/LLM 업스트림(OpenAI 호환) 오류 본문에서 표시용 문장과 짧은 안내를 만든다."""
+    raw = (body_text or "").strip()
+    if not raw:
+        return (
+            "(응답 본문 없음)",
+            "NAT가 오류를 반환했지만 본문이 비어 있습니다. 터미널의 nat serve 로그를 확인하세요.",
+        )
+
+    detail = raw[:8000]
+    hint: str | None = None
+
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError:
+        low = raw.lower()
+        if any(
+            x in low
+            for x in (
+                "api key",
+                "invalid api",
+                "unauthorized",
+                "authentication",
+                "401",
+            )
+        ):
+            hint = (
+                "API 키·인증 문제로 보입니다. "
+                "workflows/nms_alarm_query/.env 의 OPENAI_API_KEY(또는 Gemini 등 해당 모델 키)를 확인하세요."
+            )
+        return (detail, hint)
+
+    if isinstance(obj, dict):
+        err = obj.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message")
+            if isinstance(msg, str) and msg.strip():
+                detail = msg.strip()[:8000]
+            code = err.get("code")
+            typ = str(err.get("type") or "")
+            code_s = str(code).lower() if code is not None else ""
+            msg_l = detail.lower()
+            if code_s in ("invalid_api_key", "api_key_invalid") or "invalid_api_key" in typ.lower():
+                hint = (
+                    "API 키가 없거나 거부되었습니다. "
+                    ".env 의 OPENAI_API_KEY 등 LLM용 키를 설정했는지 확인하세요."
+                )
+            elif code_s in ("insufficient_quota",) or "quota" in msg_l or "billing" in msg_l:
+                hint = "할당량·크레딧·결제 한도 문제일 수 있습니다. 제공자 콘솔에서 사용량을 확인하세요."
+            elif "rate" in msg_l and "limit" in msg_l:
+                hint = "요청 한도에 걸렸을 수 있습니다. 잠시 후 다시 시도하세요."
+            elif "401" in detail or "permission" in msg_l or "api key" in msg_l:
+                hint = "인증·API 키를 확인하세요 (workflows/nms_alarm_query/.env)."
+        elif isinstance(err, str) and err.strip():
+            detail = err.strip()[:8000]
+        m2 = obj.get("message")
+        if isinstance(m2, str) and m2.strip():
+            detail = m2.strip()[:8000]
+
+    low = detail.lower()
+    if hint is None and (
+        "api key" in low
+        or "invalid_api_key" in low
+        or ("unauthorized" in low and "token" not in low)  # avoid generic "token" in other senses
+    ):
+        hint = "API 키·인증을 확인하세요 (workflows/nms_alarm_query/.env)."
+
+    return (detail[:8000], hint)
+
+
+async def handle_index(_request: web.Request) -> web.FileResponse:
+    return web.FileResponse(STATIC_DIR / "index.html")
+
+
+async def handle_chat(request: web.Request) -> web.StreamResponse:
+    try:
+        data = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "JSON 본문이 필요합니다."}, status=400)
+
+    text = (data.get("message") or "").strip()
+    raw_messages = data.get("messages")
+
+    def _normalize_messages() -> list[dict[str, str]] | None:
+        if not isinstance(raw_messages, list) or len(raw_messages) == 0:
+            return None
+        out: list[dict[str, str]] = []
+        for m in raw_messages:
+            if not isinstance(m, dict):
+                continue
+            role = m.get("role")
+            content = (m.get("content") or "").strip()
+            if role not in ("user", "assistant") or not content:
+                continue
+            out.append({"role": role, "content": content})
+        return out or None
+
+    messages = _normalize_messages()
+    if messages:
+        messages = messages[-MAX_CHAT_MESSAGES:]
+    elif text:
+        messages = [{"role": "user", "content": text}]
+    else:
+        return web.json_response(
+            {"error": "message 또는 messages(대화 이력)가 필요합니다."},
+            status=400,
+        )
+
+    url = f"{nat_base_url()}{nat_chat_path()}"
+    payload = {
+        "messages": messages,
+        "stream": False,
+        "temperature": nat_chat_temperature(),
+    }
+    # NAT(uvicorn) 응답에 Content-Type 이 중복되는 경우 aiohttp 가 400으로 파싱 실패할 수 있어 httpx 사용
+    try:
+        t0 = time.perf_counter()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+            r = await client.post(url, json=payload)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000)
+            body_text = r.text
+            if r.status_code >= 400:
+                logger.warning("NAT %s %s", r.status_code, body_text[:500])
+                detail, hint = _upstream_error_detail_and_hint(body_text)
+                _append_chat_error_log(
+                    {
+                        "kind": "nat_http_error",
+                        "status_code": r.status_code,
+                        "url": url,
+                        "detail": body_text[:_ERROR_LOG_BODY_MAX],
+                    }
+                )
+                payload: dict = {
+                    "error": f"NAT/LLM 요청 실패 (HTTP {r.status_code})",
+                    "detail": detail,
+                    "status": r.status_code,
+                }
+                if hint:
+                    payload["hint"] = hint
+                return web.json_response(payload, status=502)
+            try:
+                body = json.loads(body_text)
+                reply = body["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
+                logger.warning("Unexpected NAT body: %s", body_text[:500])
+                _append_chat_error_log(
+                    {
+                        "kind": "nat_response_parse_error",
+                        "url": url,
+                        "exception": repr(e),
+                        "raw_body": body_text[:_ERROR_LOG_BODY_MAX],
+                    }
+                )
+                detail, hint = _upstream_error_detail_and_hint(body_text)
+                full_detail = f"{detail}\n\n(채팅 파싱: {e})"
+                payload: dict = {
+                    "error": "NAT 응답을 채팅 형식으로 읽을 수 없습니다.",
+                    "detail": full_detail,
+                }
+                if hint:
+                    payload["hint"] = hint
+                return web.json_response(payload, status=502)
+            meta: dict = {"elapsed_ms": elapsed_ms}
+            if isinstance(body, dict):
+                dm = _resolve_display_model(body)
+                if dm:
+                    meta["model"] = dm
+            raw_usage = body.get("usage") if isinstance(body, dict) else None
+            if isinstance(raw_usage, dict):
+                usage = {
+                    k: raw_usage[k]
+                    for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                    if k in raw_usage
+                }
+                if usage:
+                    meta["usage"] = usage
+            # NAT/게이트웨이가 향후 넣을 수 있는 다회 LLM 통계(회차별 지연·토큰)
+            if isinstance(body, dict):
+                lr = body.get("llm_rounds")
+                if isinstance(lr, list) and lr:
+                    meta["llm_rounds"] = lr
+            _usage = meta.get("usage")
+            logger.info(
+                "POST /api/chat ok: meta.elapsed_ms=%s NAT usage=%s",
+                elapsed_ms,
+                _usage if _usage is not None else "(응답에 없음)",
+            )
+            return web.json_response({"reply": reply, "meta": meta})
+    except httpx.RequestError as e:
+        logger.exception("NAT 연결 실패")
+        _append_chat_error_log(
+            {
+                "kind": "nat_connection_error",
+                "url": url,
+                "detail": str(e),
+            }
+        )
+        return web.json_response(
+            {"error": "NAT 서버에 연결할 수 없습니다. nat serve 가 떠 있는지 확인하세요.", "detail": str(e)},
+            status=503,
+        )
+
+
+def create_app() -> web.Application:
+    app = web.Application()
+    app.router.add_get("/", handle_index)
+    app.router.add_post("/api/chat", handle_chat)
+    # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
+    app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
+    app.router.add_static("/js", STATIC_DIR / "js", name="static_js")
+    return app
+
+
+def run_server() -> None:
+    logging.basicConfig(level=logging.INFO)
+    host = _listen_host()
+    port = web_port()
+    ver = _package_version()
+    dm = web_chat_display_model()
+    logger.info(
+        "web-nat-chat %s | TCP bind %s:%s | app=%s | config=%s | chat_model_label=%s",
+        ver,
+        host,
+        port,
+        Path(__file__).resolve(),
+        Path(config_module.__file__).resolve(),
+        dm if dm is not None else "(none — set WEB_CHAT_MODEL_LABEL or check workflows/nms_alarm_query YAML)",
+    )
+    print(f"[web-nat-chat] 버전 {ver}  TCP bind {host!r}:{port}")
+    print(f"  (진단) app:   {Path(__file__).resolve()}")
+    print(f"  (진단) config: {Path(config_module.__file__).resolve()}")
+    print(
+        f"  (진단) 채팅 메타에 쓸 모델 라벨: {dm if dm is not None else '(없음 — WEB_CHAT_MODEL_LABEL 또는 nms_alarm_query config.yml 확인)'}"
+    )
+    if host == "127.0.0.1":
+        logger.warning(
+            "WEB_BIND_LOCAL_ONLY 가 켜져 루프백만 LISTENING. 다른 PC에서 접속하려면 "
+            "사용자/시스템 환경 변수와 .env 에서 WEB_BIND_LOCAL_ONLY 를 제거하세요.",
+        )
+    app = create_app()
+    print(f"웹 채팅: http://{host}:{port}/  (NAT: {nat_base_url()}{nat_chat_path()})")
+    web.run_app(app, host=host, port=port, print=None)

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NMS 이벤트 조회 에이전트</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,600;1,8..60,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css?v=25" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="대화 목록">
+      <div class="sidebar-brand">NMS 이벤트 조회</div>
+      <button type="button" class="sidebar-new" id="new-chat">+ 새 채팅</button>
+      <div class="sidebar-section-label">이전</div>
+      <ul class="session-list" id="session-list" role="listbox" aria-label="저장된 대화"></ul>
+    </aside>
+
+    <div class="main-column">
+    <div class="main-scroll">
+
+    <div class="chat-log-panel" id="chat-log-panel">
+      <div class="log" id="log" aria-live="polite"></div>
+      <div class="empty-landing" id="empty-landing">
+      <div id="chat-empty-state" class="chat-empty-state" aria-hidden="false">
+        <div class="chat-empty-icon" aria-hidden="true">
+          <svg width="40" height="40" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img">
+            <defs>
+              <linearGradient id="empty-grad" x1="10" y1="4" x2="38" y2="44" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#5c4fd4"/>
+                <stop offset="1" stop-color="#3d9eff"/>
+              </linearGradient>
+            </defs>
+            <rect width="48" height="48" rx="12" fill="url(#empty-grad)"/>
+            <path d="M24 14c-3.5 0-6.5 2.2-7.6 5.3-.2.6-.3 1.2-.3 1.8v2.4c0 .8.2 1.6.5 2.3l-1.2 3.6c-.2.5.3 1 .8.8l3.2-1.1c1.1.6 2.4.9 3.8.9h.8c1.4 0 2.7-.3 3.8-.9l3.2 1.1c.5.2 1-.3.8-.8l-1.2-3.6c.3-.7.5-1.5.5-2.3v-2.4c0-.6-.1-1.2-.3-1.8C30.5 16.2 27.5 14 24 14z" stroke="#f0f4fa" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <circle cx="19" cy="24" r="1.6" fill="#f0f4fa"/>
+            <circle cx="29" cy="24" r="1.6" fill="#f0f4fa"/>
+            <path d="M22 30h4" stroke="#f0f4fa" stroke-width="1.4" stroke-linecap="round"/>
+            <path d="M24 10v2" stroke="#f0f4fa" stroke-width="1.4" stroke-linecap="round" opacity="0.9"/>
+          </svg>
+        </div>
+        <h2 class="chat-empty-title">무엇을 도와드릴까요?</h2>
+      </div>
+      <div id="faq-inline-wrap" class="faq-panel faq-panel--inline">
+        <div class="examples-label">자주 묻는 질문 (클릭 시 입력창에 넣음)</div>
+        <div class="chips" id="chips"></div>
+      </div>
+      </div>
+    </div>
+    </div>
+
+    <div id="faq-dock-wrap" class="faq-panel faq-panel--dock" hidden>
+      <div class="examples-label">자주 묻는 질문 (클릭 시 입력창에 넣음)</div>
+      <div id="chips-dock-slot" class="chips-dock-slot"></div>
+    </div>
+
+    <div class="input-footer">
+    <div class="input-area">
+      <textarea id="input" placeholder="질문을 입력하세요…" rows="2"></textarea>
+      <div class="input-toolbar">
+        <div class="export-text-actions" aria-label="마지막 답변 내보내기">
+          <button type="button" class="export-text-link" id="dl-md" title="마지막 답변을 .md 파일로 저장">마크다운</button>
+          <button type="button" class="export-text-link" id="dl-csv" title="마크다운 표가 있으면 열·행으로 저장. 없으면 line_no+text 폴백">csv</button>
+        </div>
+        <button type="button" class="send" id="send">보내기</button>
+      </div>
+    </div>
+    <p class="hint">첫 응답은 모델·DB 부하에 따라 수십 초 걸릴 수 있습니다.</p>
+    </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.8/dist/purify.min.js" crossorigin="anonymous"></script>
+  <script src="js/utils.js?v=23"></script>
+  <script src="js/export.js?v=23"></script>
+  <script src="js/nms_trace.js?v=23"></script>
+  <script src="js/meta_ui.js?v=25"></script>
+  <script src="js/chat_sessions.js?v=25"></script>
+  <script src="js/app.js?v=26"></script>
+</body>
+</html>

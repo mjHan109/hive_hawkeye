@@ -1,0 +1,9 @@
+{
+  "nat-bridge": {
+    "transport": "stdio",
+    "command": "python",
+    "args": ["nat_mcp_server.py", "--stdio"],
+    "cwd": ".",
+    "description": "NAT MCP bridge — forwards queries to NMS alarm query agent via nat serve"
+  }
+}

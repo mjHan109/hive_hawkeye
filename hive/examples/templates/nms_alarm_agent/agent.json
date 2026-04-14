@@ -1,0 +1,172 @@
+{
+  "agent": {
+    "id": "nms_alarm_agent",
+    "name": "NMS Alarm Agent",
+    "version": "1.0.0",
+    "description": "Query NMS alarm data via NAT, summarize critical alarms, and respond in Korean."
+  },
+  "graph": {
+    "id": "nms_alarm_agent-graph",
+    "goal_id": "nms-alarm-query",
+    "version": "1.0.0",
+    "entry_node": "intake",
+    "entry_points": {
+      "start": "intake",
+      "webhook": "process-alarm"
+    },
+    "pause_nodes": [],
+    "terminal_nodes": [
+      "respond"
+    ],
+    "nodes": [
+      {
+        "id": "intake",
+        "name": "Intake",
+        "description": "Receive user query about NMS alarms (chat entry).",
+        "node_type": "event_loop",
+        "input_keys": [],
+        "output_keys": ["query"],
+        "nullable_output_keys": [],
+        "input_schema": {},
+        "output_schema": {},
+        "system_prompt": "You are the intake node for an NMS alarm query agent.\n\nGreet the user briefly (in Korean) and ask what alarm information they need. Examples:\n- 최근 24시간 긴급 알람 요약\n- 장비별 미복구 알람 현황\n- 특정 이벤트의 조치 이력\n\nAfter the user responds, extract their query and call set_output(\"query\", \"<user's alarm query>\").",
+        "tools": [],
+        "model": null,
+        "function": null,
+        "routes": {},
+        "max_retries": 3,
+        "retry_on": [],
+        "max_node_visits": 1,
+        "output_model": null,
+        "max_validation_retries": 2,
+        "client_facing": true
+      },
+      {
+        "id": "process-alarm",
+        "name": "Process Alarm Query",
+        "description": "Send the query to NAT and collect the response.",
+        "node_type": "event_loop",
+        "input_keys": ["query"],
+        "output_keys": ["nat_response"],
+        "nullable_output_keys": [],
+        "input_schema": {},
+        "output_schema": {},
+        "system_prompt": "You are the alarm processing node. You have access to the nat_chat tool.\n\nTake the query from input and call nat_chat with it. Parse the JSON response and extract the content field.\n\nCall set_output(\"nat_response\", <the content string from NAT>).\n\nIf nat_chat fails, set_output(\"nat_response\", \"NAT 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.\").",
+        "tools": ["nat_chat"],
+        "model": null,
+        "function": null,
+        "routes": {},
+        "max_retries": 3,
+        "retry_on": [],
+        "max_node_visits": 1,
+        "output_model": null,
+        "max_validation_retries": 2,
+        "client_facing": false
+      },
+      {
+        "id": "respond",
+        "name": "Respond",
+        "description": "Format and deliver NAT response to the user.",
+        "node_type": "event_loop",
+        "input_keys": ["nat_response"],
+        "output_keys": ["final_answer"],
+        "nullable_output_keys": [],
+        "input_schema": {},
+        "output_schema": {},
+        "system_prompt": "You are the response node. Present the nat_response to the user in Korean.\n\nDo NOT mention tool names, function names, or internal details. Just present the alarm data clearly.\n\nAfter presenting, call set_output(\"final_answer\", <the formatted response>).",
+        "tools": [],
+        "model": null,
+        "function": null,
+        "routes": {},
+        "max_retries": 3,
+        "retry_on": [],
+        "max_node_visits": 1,
+        "output_model": null,
+        "max_validation_retries": 2,
+        "client_facing": true
+      }
+    ],
+    "edges": [
+      {
+        "id": "intake-to-process",
+        "source": "intake",
+        "target": "process-alarm",
+        "condition": "on_success",
+        "condition_expr": null,
+        "priority": 1,
+        "input_mapping": {}
+      },
+      {
+        "id": "process-to-respond",
+        "source": "process-alarm",
+        "target": "respond",
+        "condition": "on_success",
+        "condition_expr": null,
+        "priority": 1,
+        "input_mapping": {}
+      }
+    ],
+    "max_steps": 50,
+    "max_retries_per_node": 3,
+    "description": "Query NMS alarm data via NAT and deliver results in Korean."
+  },
+  "goal": {
+    "id": "nms-alarm-query",
+    "name": "NMS Alarm Query",
+    "description": "Query NMS alarm data, summarize critical/high alarms, and respond in Korean.",
+    "status": "draft",
+    "success_criteria": [
+      {
+        "id": "sc-nat-call",
+        "description": "Successfully calls NAT and receives a response",
+        "metric": "NAT response received",
+        "target": "Yes",
+        "weight": 0.5,
+        "met": false
+      },
+      {
+        "id": "sc-korean-response",
+        "description": "Responds to the user entirely in Korean",
+        "metric": "Response language",
+        "target": "Korean only",
+        "weight": 0.3,
+        "met": false
+      },
+      {
+        "id": "sc-no-internal-leak",
+        "description": "Does not expose tool names, DB columns, or internal details to the user",
+        "metric": "No internal terms in response",
+        "target": "Yes",
+        "weight": 0.2,
+        "met": false
+      }
+    ],
+    "constraints": [
+      {
+        "id": "c-read-only",
+        "description": "Never write to NMS database",
+        "constraint_type": "hard",
+        "category": "security",
+        "check": ""
+      },
+      {
+        "id": "c-no-secrets",
+        "description": "Never expose DB credentials or API keys in responses",
+        "constraint_type": "hard",
+        "category": "security",
+        "check": ""
+      }
+    ],
+    "context": {},
+    "required_capabilities": [],
+    "input_schema": {},
+    "output_schema": {},
+    "version": "1.0.0"
+  },
+  "required_tools": ["nat_chat"],
+  "metadata": {
+    "created_at": "2026-04-13T16:20:00.000000",
+    "node_count": 3,
+    "edge_count": 2
+  }
+}

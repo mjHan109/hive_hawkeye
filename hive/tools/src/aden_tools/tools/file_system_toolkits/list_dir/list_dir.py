@@ -1,0 +1,56 @@
+import os
+
+from mcp.server.fastmcp import FastMCP
+
+from ..security import get_sandboxed_path
+
+
+def register_tools(mcp: FastMCP) -> None:
+    """Register directory listing tools with the MCP server."""
+
+    @mcp.tool()
+    def list_dir(path: str, agent_id: str) -> dict:
+        """
+        Purpose
+            List the contents of a directory within the agent sandbox.
+
+        When to use
+            Explore directory structure and contents
+            Discover available files and subdirectories
+            Verify file existence before reading or writing
+
+        Rules & Constraints
+            Path must point to an existing directory
+            Returns file names, types, and sizes
+            Does not recurse into subdirectories
+
+        Args:
+            path: The directory path (relative to agent sandbox)
+            agent_id: The ID of the agent
+
+        Returns:
+            Dict with directory contents and metadata, or error dict
+        """
+        try:
+            secure_path = get_sandboxed_path(path, agent_id)
+            if not os.path.exists(secure_path):
+                return {"error": f"Path not found: {path}"}
+
+            if not os.path.isdir(secure_path):
+                return {"error": f"Path is not a directory: {path}"}
+
+            items = os.listdir(secure_path)
+            entries = []
+            for item in items:
+                full_path = os.path.join(secure_path, item)
+                is_dir = os.path.isdir(full_path)
+                entry = {
+                    "name": item,
+                    "type": "directory" if is_dir else "file",
+                    "size_bytes": os.path.getsize(full_path) if not is_dir else None,
+                }
+                entries.append(entry)
+
+            return {"success": True, "path": path, "entries": entries, "total_count": len(entries)}
+        except Exception as e:
+            return {"error": f"Failed to list directory: {str(e)}"}

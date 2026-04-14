@@ -1,0 +1,16 @@
+{
+  "nat-bridge": {
+    "transport": "stdio",
+    "command": "python",
+    "args": ["nat_mcp_server.py", "--stdio"],
+    "cwd": "../../../../integrations/nat_mcp",
+    "description": "NAT MCP bridge — forwards queries to NMS alarm query agent via nat serve"
+  },
+  "hive-tools": {
+    "transport": "stdio",
+    "command": "uv",
+    "args": ["run", "python", "mcp_server.py", "--stdio"],
+    "cwd": "../../../tools",
+    "description": "Hive built-in tools (web_search, save_data, etc.)"
+  }
+}

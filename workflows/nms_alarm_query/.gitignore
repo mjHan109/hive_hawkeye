@@ -1,0 +1,5 @@
+.env
+# Docker entrypoint-nat.sh runtime config (same dir as config.yml for file:// resolution)
+configs/.nat-runtime-config.yml
+# OTel file exporter output (general.telemetry.tracing.file_traces)
+nat-traces*.jsonl
