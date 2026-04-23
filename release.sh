@@ -135,14 +135,32 @@ if ! git remote | grep -qx "$REMOTE"; then
   REMOTE="origin"
   warn "'gitea' 리모트 없음. 'origin' 으로 대체합니다."
 fi
-info "리모트: $REMOTE ($(git remote get-url "$REMOTE"))"
+
+# ── gitea 토큰 인증 (.env 에서 GITEA_API_TOKEN 로드) ─────────────
+GITEA_API_TOKEN="${GITEA_API_TOKEN:-}"
+ENV_FILE="$REPO_ROOT/workflows/nms_alarm_query/.env"
+if [[ -z "$GITEA_API_TOKEN" && -f "$ENV_FILE" ]]; then
+  GITEA_API_TOKEN="$(grep -E '^GITEA_API_TOKEN=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr -d "'")"
+fi
+
+PUSH_REMOTE="$REMOTE"
+if [[ "$REMOTE" == "gitea" && -n "$GITEA_API_TOKEN" ]]; then
+  GITEA_URL="$(git remote get-url gitea)"
+  # http(s)://host/path → http(s)://token@host/path
+  GITEA_AUTH_URL="$(echo "$GITEA_URL" | sed -E "s|^(https?://)|\\1${GITEA_API_TOKEN}@|")"
+  # 임시 리모트로 push (토큰이 git config에 저장되지 않음)
+  PUSH_REMOTE="$GITEA_AUTH_URL"
+  info "리모트: gitea (토큰 인증)"
+else
+  info "리모트: $REMOTE ($(git remote get-url "$REMOTE"))"
+fi
 
 # ── push ─────────────────────────────────────────────────────────
 info "브랜치 push 중: $BRANCH → $REMOTE"
-git push "$REMOTE" "$BRANCH"
+git push "$PUSH_REMOTE" "$BRANCH"
 
 info "태그 push 중: $TAG → $REMOTE"
-git push "$REMOTE" "$TAG"
+git push "$PUSH_REMOTE" "$TAG"
 
 echo ""
 info "릴리스 완료: ${TAG}"
