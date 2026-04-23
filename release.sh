@@ -140,14 +140,14 @@ fi
 GITEA_API_TOKEN="${GITEA_API_TOKEN:-}"
 ENV_FILE="$REPO_ROOT/workflows/nms_alarm_query/.env"
 if [[ -z "$GITEA_API_TOKEN" && -f "$ENV_FILE" ]]; then
-  GITEA_API_TOKEN="$(grep -E '^GITEA_API_TOKEN=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr -d "'")"
+  GITEA_API_TOKEN="$(grep -E '^GITEA_API_TOKEN=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr -d "'" | tr -d ' ' | tr -d '\r')"
 fi
 
 PUSH_REMOTE="$REMOTE"
 if [[ "$REMOTE" == "gitea" && -n "$GITEA_API_TOKEN" ]]; then
   GITEA_URL="$(git remote get-url gitea)"
   # http(s)://host/path → http(s)://token@host/path
-  GITEA_AUTH_URL="$(echo "$GITEA_URL" | sed -E "s|^(https?://)|\\1${GITEA_API_TOKEN}@|")"
+  GITEA_AUTH_URL="$(echo "$GITEA_URL" | sed -E "s|^(https?://)|\1admin_hmj:${GITEA_API_TOKEN}@|")"
   # 임시 리모트로 push (토큰이 git config에 저장되지 않음)
   PUSH_REMOTE="$GITEA_AUTH_URL"
   info "리모트: gitea (토큰 인증)"
