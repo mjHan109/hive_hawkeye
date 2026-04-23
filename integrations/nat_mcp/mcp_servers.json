@@ -3,7 +3,10 @@
     "transport": "stdio",
     "command": "python",
     "args": ["nat_mcp_server.py", "--stdio"],
-    "cwd": ".",
-    "description": "NAT MCP bridge — forwards queries to NMS alarm query agent via nat serve"
+    "cwd": "/home/bigeye/mjhan/NeMo/hive_proj/integrations/nat_mcp",
+    "description": "NAT MCP bridge — forwards queries to NMS alarm query agent via nat serve",
+    "env": {
+      "NAT_BASE_URL": "http://127.0.0.1:8080"
+    }
   }
 }

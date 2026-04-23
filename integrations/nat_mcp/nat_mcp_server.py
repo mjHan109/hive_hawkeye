@@ -52,6 +52,7 @@ from fastmcp import FastMCP  # noqa: E402
 
 NAT_BASE_URL = os.getenv("NAT_BASE_URL", "http://127.0.0.1:8080")
 NAT_TIMEOUT = float(os.getenv("NAT_TIMEOUT", "120"))
+NAT_TEMPERATURE = float(os.getenv("NAT_TEMPERATURE", "0"))
 
 mcp = FastMCP("nat-bridge")
 
@@ -71,7 +72,7 @@ def nat_chat(message: str, session_id: str = "") -> str:
     payload = {
         "messages": [{"role": "user", "content": message}],
         "max_tokens": 4096,
-        "temperature": 0,
+        "temperature": NAT_TEMPERATURE,
     }
 
     try:
