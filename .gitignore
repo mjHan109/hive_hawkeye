@@ -26,3 +26,9 @@ llama.cpp/
 workflows/web_nat_chat/logs/
 *.log
 
+# SLM 파이프라인 중간 데이터 (실제 NMS 이벤트 포함, 별도 관리)
+workflows/nms_alarm_query/data/
+
+# NAT traces (운영 데이터)
+workflows/nms_alarm_query/nat-traces.jsonl
+
