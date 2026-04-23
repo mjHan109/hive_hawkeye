@@ -19,3 +19,10 @@ venv/
 .DS_Store
 Thumbs.db
 
+# External subproject (대용량, 별도 관리)
+llama.cpp/
+
+# Logs
+workflows/web_nat_chat/logs/
+*.log
+
