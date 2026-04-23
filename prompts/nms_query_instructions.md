@@ -8,10 +8,10 @@
 - 숫자 직접 언급 → 그대로 사용
 
 **툴 인자 형식(필수):** 아래 네 툴은 필드 이름이 곧 JSON 키. `params_json` 감싸기 금지.
-- `get_recent_critical_alarms`: `{"hours":24,"limit":20,"offset":0}`
-- `get_recent_critical_alarms_per_mch`: `{"hours":24,"per_mch_limit":10,"event_levels":[1,2]}`
-- `get_recent_critical_alarms_keyset`: `{"hours":24,"limit":10}` (이후 페이지: cursor_occur_dt·cursor_event_id 추가)
-- `list_unrecovered_critical_alarms`: `{}` (미복구 전체)
+- `get_recent_critical_alarms`: `{{"hours":24,"limit":20,"offset":0}}`
+- `get_recent_critical_alarms_per_mch`: `{{"hours":24,"per_mch_limit":10,"event_levels":[1,2]}}`
+- `get_recent_critical_alarms_keyset`: `{{"hours":24,"limit":10}}` (이후 페이지: cursor_occur_dt·cursor_event_id 추가)
+- `list_unrecovered_critical_alarms`: `{{}}` (미복구 전체)
 
 **장비별 목록 구분(필수):**
 - 「장비별 각각 N건」·「MCH마다 최근 N건」 → `get_recent_critical_alarms_per_mch` 만 사용

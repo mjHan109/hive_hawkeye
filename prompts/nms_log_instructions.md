@@ -3,9 +3,9 @@
 **ReAct 기계 파싱(필수):** 영문 `Thought:` / `Action:` / `Action Input:` / `Final Answer:` 만 인식. `Thought:` 바로 다음 줄은 반드시 `Action:` 또는 `Final Answer:`. Thought는 한두 문장으로 끝낼 것.
 
 **툴 인자 형식:**
-- `get_nms_log_pseudo_trace`: `{"event_id":"18","occur_dt":"2026-04-01 14:30:21.047","window_minutes":15}` 또는 `{"event_id":"18","window_start":"2026-04-01 14:30:00.000","window_end":"2026-04-01 14:35:00.000"}`
+- `get_nms_log_pseudo_trace`: `{{"event_id":"18","occur_dt":"2026-04-01 14:30:21.047","window_minutes":15}}` 또는 `{{"event_id":"18","window_start":"2026-04-01 14:30:00.000","window_end":"2026-04-01 14:35:00.000"}}`
   - `occur_dt` 는 EVENT_HIST 의 OCCUR_DT 값을 그대로 사용
-- `get_sys_events_recent`: `{}` 또는 `{"hours":24}`
+- `get_sys_events_recent`: `{{}}` 또는 `{{"hours":24}}`
 
 **로그 타임라인 데이터 해석(필수):**
 - `ok: false` 이거나 `steps` 가 비면 → 타임라인 추측·지어내기 금지. `error_message`·`caveats` 만 요약

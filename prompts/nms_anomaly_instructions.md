@@ -5,15 +5,15 @@
 **툴 인자 형식(필수):**
 
 `aggregate_critical_alarms` — 이 툴만 인자가 **`params_json` 문자열 하나**. 한 번의 JSON 직렬화만:
-- 주간 비교: `{"params_json": "{\"mode\":\"week_compare\"}"}`
-- 이번 달 타입별: `{"params_json": "{\"mode\":\"month_by_type\",\"year\":2026,\"month\":4}"}`
+- 주간 비교: `{{"params_json": "{{\"mode\":\"week_compare\"}}"}}`
+- 이번 달 타입별: `{{"params_json": "{{\"mode\":\"month_by_type\",\"year\":2026,\"month\":4}}"}}`
 - 지원 mode: `week_compare`, `month_by_type` 만. `equipment_type` 같은 mode 없음
 
 `count_critical_alarms_by_equipment_type` — **미복구 긴급 알람의 장비 타입별 건수**:
-- 인자: `{}`
+- 인자: `{{}}`
 
 `get_corr_if_perf` — **인터페이스 성능 연관**:
-- `{"event_id":123}` 또는 `{"mch_id":1,"window_start_iso":"2026-03-31T09:00:00","window_end_iso":"2026-03-31T11:00:00"}`
+- `{{"event_id":123}}` 또는 `{{"mch_id":1,"window_start_iso":"2026-03-31T09:00:00","window_end_iso":"2026-03-31T11:00:00"}}`
 
 **집계 툴 구분(필수):**
 - 미복구 긴급의 장비 **타입**별 현재 건수 → `count_critical_alarms_by_equipment_type`
