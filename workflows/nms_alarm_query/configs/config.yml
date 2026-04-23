@@ -6,7 +6,11 @@
 llms:
   agent_llm:
     _type: openai
-    model_name: gpt-4o-mini
+    # OpenAI 호환 엔드포인트. 미설정 시 OpenAI 클라우드 기본 URL.
+    # llama.cpp `llama-server` 예: NAT_OPENAI_BASE_URL=http://127.0.0.1:8081/v1
+    base_url: "${NAT_OPENAI_BASE_URL:-https://api.openai.com/v1}"
+    # llama-server `-a phi-3-mini` 와 동일한 문자열을 권장.
+    model_name: "${NAT_OPENAI_MODEL:-gpt-4o-mini}"
     temperature: 0.0
     max_tokens: 2048
     max_retries: 0

@@ -1,0 +1,68 @@
+# Narrow-task NAT config: alarm query only (4 tools).
+# System prompt target: ~700 tokens (vs 4,364 in config.yml).
+# Start: nat serve --config_file configs/query.yml --port 8081
+
+llms:
+  agent_llm:
+    _type: openai
+    base_url: "${NAT_OPENAI_BASE_URL:-https://api.openai.com/v1}"
+    model_name: "${NAT_OPENAI_MODEL:-gpt-4o-mini}"
+    temperature: 0.0
+    max_tokens: 1024
+    max_retries: 0
+    retry_on_status_codes: [500, 502, 503, 504]
+    retry_on_errors: []
+
+functions:
+  get_recent_critical_alarms:
+    _type: get_recent_critical_alarms
+    critical_event_level: 1
+    default_limit: 10
+    max_limit: 100
+    max_offset: 10000
+
+  get_recent_critical_alarms_per_mch:
+    _type: get_recent_critical_alarms_per_mch
+    critical_event_level: 1
+    default_per_mch_limit: 10
+    max_per_mch_limit: 100
+
+  get_recent_critical_alarms_keyset:
+    _type: get_recent_critical_alarms_keyset
+    critical_event_level: 1
+    default_limit: 10
+    max_limit: 100
+
+  list_unrecovered_critical_alarms:
+    _type: list_unrecovered_critical_alarms
+    critical_event_level: 1
+    max_rows: 500
+
+workflow:
+  _type: react_agent
+  llm_name: agent_llm
+  tool_names:
+    - get_recent_critical_alarms
+    - get_recent_critical_alarms_per_mch
+    - get_recent_critical_alarms_keyset
+    - list_unrecovered_critical_alarms
+  use_native_tool_calling: false
+  max_tool_calls: 8
+  verbose: false
+  retry_agent_response_parsing_errors: true
+  parse_agent_response_max_retries: 4
+  tool_call_max_retries: 3
+  additional_instructions: "file://../../../prompts/nms_query_instructions.md"
+
+general:
+  telemetry:
+    tracing:
+      file_traces:
+        _type: file
+        output_path: ./nat-traces.jsonl
+        project: nms-query
+        mode: append
+        enable_rolling: true
+        max_file_size: 10485760
+        max_files: 5
+        cleanup_on_init: false

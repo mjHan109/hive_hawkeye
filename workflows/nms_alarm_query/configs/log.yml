@@ -1,0 +1,55 @@
+# Narrow-task NAT config: log timeline interpretation (2 tools).
+# System prompt target: ~380 tokens.
+# Start: nat serve --config_file configs/log.yml --port 8082
+
+llms:
+  agent_llm:
+    _type: openai
+    base_url: "${NAT_OPENAI_BASE_URL:-https://api.openai.com/v1}"
+    model_name: "${NAT_OPENAI_MODEL:-gpt-4o-mini}"
+    temperature: 0.0
+    max_tokens: 1024
+    max_retries: 0
+    retry_on_status_codes: [500, 502, 503, 504]
+    retry_on_errors: []
+
+functions:
+  get_nms_log_pseudo_trace:
+    _type: get_nms_log_pseudo_trace
+    log_root: ""
+    log_file_globs: []
+    max_lines_per_file: 200000
+    read_timeout_s: 10.0
+    default_window_minutes: 15
+
+  get_sys_events_recent:
+    _type: get_sys_events_recent
+    default_hours: 24
+    max_rows: 80
+
+workflow:
+  _type: react_agent
+  llm_name: agent_llm
+  tool_names:
+    - get_nms_log_pseudo_trace
+    - get_sys_events_recent
+  use_native_tool_calling: false
+  max_tool_calls: 6
+  verbose: false
+  retry_agent_response_parsing_errors: true
+  parse_agent_response_max_retries: 4
+  tool_call_max_retries: 3
+  additional_instructions: "file://../../../prompts/nms_log_instructions.md"
+
+general:
+  telemetry:
+    tracing:
+      file_traces:
+        _type: file
+        output_path: ./nat-traces.jsonl
+        project: nms-log
+        mode: append
+        enable_rolling: true
+        max_file_size: 10485760
+        max_files: 5
+        cleanup_on_init: false
