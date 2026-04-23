@@ -266,6 +266,17 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
                 lr = body.get("llm_rounds")
                 if isinstance(lr, list) and lr:
                     meta["llm_rounds"] = lr
+            # Hive gateway: per-node execution steps for UI visualization
+            if isinstance(body, dict):
+                hs = body.get("hive_steps")
+                if isinstance(hs, list) and hs:
+                    meta["hive_steps"] = hs
+                hp = body.get("hive_path")
+                if isinstance(hp, str) and hp:
+                    meta["hive_path"] = hp
+                htm = body.get("hive_total_ms")
+                if isinstance(htm, (int, float)):
+                    meta["hive_total_ms"] = htm
             _usage = meta.get("usage")
             logger.info(
                 "POST /api/chat ok: meta.elapsed_ms=%s NAT usage=%s",

@@ -1,5 +1,10 @@
 # 웹 ↔ NAT 채팅
 
+> **User-facing path — does not call Hive.**  
+> This package is the default browser entry point for end-user NMS Q&A.  
+> It talks **only** to NAT (`nat serve`, OpenAI-compatible HTTP via `NAT_BASE_URL`) — it never contacts Hive (port 8787) or any Hive API.  
+> See `docs/architecture-user-vs-ops-paths.md` for the full traffic-split rationale.
+
 브라우저에서 **`nat serve`의 OpenAI 호환 API**(`POST /v1/chat/completions`)로 질문을 보냅니다. Microsoft Teams 조직 정책과 무관하게 동작합니다.
 
 **포트:** 이 패키지를 **로컬에서 `pip install -e` 후 `web-nat-chat`** 로 띄울 때 기본 웹 포트는 **8766**입니다. **`docker compose`의 `noti-web` 서비스는 8765**를 쓰므로, 두 웹을 동시에 띄울 때 포트가 겹치지 않게 하려는 구분입니다. 포트는 `.env`의 `WEB_PORT`로 바꿀 수 있습니다.

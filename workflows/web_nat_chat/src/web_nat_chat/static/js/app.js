@@ -199,6 +199,11 @@ function addMsg(role, text, isError, assistantMeta, clarifyCtx) {
     div.className = "msg " + (isError ? "err" : "bot");
     fillBotBubble(div);
     stack.appendChild(div);
+    // Hive graph step trace (if meta.hive_steps present)
+    if (!isError && assistantMeta && typeof buildHiveTraceEl === "function") {
+      var traceEl = buildHiveTraceEl(assistantMeta);
+      if (traceEl) stack.appendChild(traceEl);
+    }
     row.appendChild(av);
     row.appendChild(stack);
   }

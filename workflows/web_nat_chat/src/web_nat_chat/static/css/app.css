@@ -1033,6 +1033,96 @@ button.send:disabled { opacity: 0.5; cursor: not-allowed; }
 .llm-round-n { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
 .llm-round-meta { color: #9eb0c8; }
 
+/* Hive graph step trace — collapsible pipeline below chat bubble */
+.hive-trace {
+  margin-top: 0.4rem;
+}
+.hive-trace-details {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.hive-trace-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  cursor: pointer;
+  font-size: 0.78rem;
+  color: #c0cfe0;
+  user-select: none;
+  list-style: none;
+}
+.hive-trace-summary::-webkit-details-marker { display: none; }
+.hive-trace-badge {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  background: linear-gradient(135deg, #6d4fc4, #3d9eff);
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+.hive-trace-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: #9eb0c8;
+}
+.hive-trace-dur {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #7dffb3;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.hive-trace-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.hive-trace-step {
+  display: grid;
+  grid-template-columns: 1.6rem auto auto 1fr;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.76rem;
+  background: rgba(0, 0, 0, 0.12);
+}
+.hive-trace-step:nth-child(odd) {
+  background: rgba(0, 0, 0, 0.06);
+}
+.hive-trace-step-icon {
+  text-align: center;
+  font-size: 0.82rem;
+}
+.hive-trace-step-name {
+  font-weight: 600;
+  color: #d0dce8;
+  white-space: nowrap;
+}
+.hive-trace-step-dur {
+  font-weight: 600;
+  color: #7dffb3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hive-trace-step-info {
+  color: #8a9ab0;
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* WebKit — 스크롤바 모양(얇은 캡슐). Firefox 는 각 블록의 scrollbar-width/color */
 .main-scroll::-webkit-scrollbar,
 .session-list::-webkit-scrollbar,

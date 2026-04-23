@@ -20,7 +20,14 @@ function normalizeAssistantMeta(raw, clientElapsedMs) {
   var model = o.model;
   if (model === "unknown-model" || model === "unknown") model = undefined;
   if (model != null) model = String(model);
-  return { model: model, elapsed_ms: elapsed, usage: usage };
+  var result = { model: model, elapsed_ms: elapsed, usage: usage };
+  // Pass through Hive graph step data if present
+  if (Array.isArray(o.hive_steps) && o.hive_steps.length > 0) {
+    result.hive_steps = o.hive_steps;
+    if (o.hive_path) result.hive_path = o.hive_path;
+    if (typeof o.hive_total_ms === "number") result.hive_total_ms = o.hive_total_ms;
+  }
+  return result;
 }
 
 /**
@@ -48,6 +55,9 @@ function formatAssistantMetaLine(meta) {
           : (Number(pt || 0) + Number(ct || 0));
       if (!isNaN(total)) parts.push(total.toLocaleString() + " 토큰");
     }
+  }
+  if (Array.isArray(meta.hive_steps) && meta.hive_steps.length > 0) {
+    parts.unshift("Hive " + meta.hive_steps.length + " steps");
   }
   if (!model && !parts.length) return "";
   var tail = parts.length ? parts.join(" · ") : "";
