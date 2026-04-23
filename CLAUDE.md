@@ -10,6 +10,10 @@ Reference material is copied under `docs/nemo-notification-reference/` (source: 
 
 **Hive ↔ NAT integration (implementation order):** `docs/hive-nat-integration-roadmap.md` — phases 0–4, HTTP vs MCP, env layout, Claude handoff checklist.
 
+**User UI vs Hive (who sees what):** `docs/architecture-user-vs-ops-paths.md` — `web_nat_chat` → NAT for simple Q&A; Hive for webhooks, batch, and ops (not mandatory for end-user browser).
+
+**Phased implementation (Claude + agent teams):** `docs/implementation-phases-claude-agent-teams.md` — Phase 0–5 checklists, agent ownership, `dev-steps` handoff.
+
 ---
 
 ## Development steps (follow in order)
