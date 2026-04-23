@@ -11,8 +11,8 @@ NMS(네트워크 관리 시스템) 알람을 자연어로 조회·분석하는 A
 | 기능 | 설명 |
 |------|------|
 | 자연어 알람 조회 | "지난 24시간 긴급 알람 보여줘" → DB 조회 후 한국어 응답 |
-| 협소 태스크 분리 | query / log / anomaly 3개 전용 NAT 설정 (토큰 6배 절감) |
-| 로컬 LLM 지원 | llama.cpp `llama-server` 로 CPU 환경에서 운영 가능 |
+| 협소 태스크 분리 | query / log / anomaly 3개 전용 NAT 설정 (토큰 3.4배 절감, 실측) |
+| 로컬 LLM 지원 | llama.cpp `llama-server` 연동 (GPU 권장; CPU는 속도 제한으로 타임아웃 가능) |
 | 웹 채팅 UI | `web_nat_chat` — 브라우저에서 NAT에 직접 질의 |
 | NC_NOTI 웹훅 | gateway → Hive → NAT 이벤트 알림 경로 |
 | SLM 데이터셋 파이프라인 | NAT trace → 정규화 → 자동 라벨링 → SLM 학습용 데이터 생성 |
@@ -51,20 +51,20 @@ NAT 워크플로우 및 협소 태스크 설정.
 
 | 설정 파일 | 담당 툴 | 포트 | 시스템 프롬프트 |
 |-----------|---------|------|----------------|
-| `configs/config.yml` | 전체 15개 툴 | 8080 | ~4,364 토큰 |
-| `configs/query.yml` | 알람 조회 4개 | 8081 | ~700 토큰 |
-| `configs/log.yml` | 로그 타임라인 2개 | 8082 | ~380 토큰 |
-| `configs/anomaly.yml` | 집계·이상 탐지 3개 | 8083 | ~550 토큰 |
+| `configs/config.yml` | 전체 15개 툴 | 8080 | 4,364 토큰 |
+| `configs/query.yml` | 알람 조회 4개 | 8081 | **1,266 토큰** (실측) |
+| `configs/log.yml` | 로그 타임라인 2개 | 8082 | ~900 토큰 (추정) |
+| `configs/anomaly.yml` | 집계·이상 탐지 3개 | 8083 | ~1,050 토큰 (추정) |
 
 ### prompts/
 NAT 에이전트 지침 파일.
 
-| 파일 | 대상 설정 | 토큰 |
+| 파일 | 대상 설정 | 토큰 (tiktoken) |
 |------|-----------|------|
-| `nms_alarm_react_additional_instructions.md` | config.yml | ~2,785 |
-| `nms_query_instructions.md` | query.yml | ~270 |
-| `nms_log_instructions.md` | log.yml | ~204 |
-| `nms_anomaly_instructions.md` | anomaly.yml | ~245 |
+| `nms_alarm_react_additional_instructions.md` | config.yml | 3,270 |
+| `nms_query_instructions.md` | query.yml | 662 |
+| `nms_log_instructions.md` | log.yml | 477 |
+| `nms_anomaly_instructions.md` | anomaly.yml | 599 |
 
 ### workflows/web_nat_chat
 브라우저 기반 채팅 UI. NAT `POST /v1/chat/completions`에 직접 연결.

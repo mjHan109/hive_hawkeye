@@ -1,5 +1,5 @@
 # Narrow-task NAT config: alarm query only (4 tools).
-# System prompt target: ~700 tokens (vs 4,364 in config.yml).
+# System prompt: 1,266 tokens measured (vs 4,364 in config.yml = 3.4x reduction).
 # Start: nat serve --config_file configs/query.yml --port 8081
 
 llms:
