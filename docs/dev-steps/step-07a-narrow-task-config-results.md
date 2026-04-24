@@ -37,20 +37,25 @@ task.n_tokens = 1266   ← query.yml 실행 시 (입력 쿼리 "최근 6시간 �
 
 기준선(config.yml): 4,364 토큰 (Step 06b에서 llama-server 로그로 확인)
 
-### 방법 2 — tiktoken gpt-4o 인코더로 지침 파일만 측정
+### 방법 2 — tiktoken gpt-4o 인코더로 지침 파일 측정 (2026-04-24 확인)
 
-| 구성 요소 | query.yml | config.yml (기준) |
-|-----------|-----------|-------------------|
-| 지침 파일 (`additional_instructions`) | 662 토큰 | 3,270 토큰 |
-| 추정 툴 스키마 + 프리앰블 | ~604 토큰 | ~1,094 토큰 |
-| **합계** | **~1,266 토큰** | **~4,364 토큰** |
+| 구성 요소 | query.yml | log.yml | anomaly.yml | config.yml (기준) |
+|-----------|-----------|---------|-------------|-------------------|
+| 지침 파일 (`additional_instructions`) | 662 토큰 | **477 토큰** | **599 토큰** | 3,270 토큰 |
+| 추정 툴 스키마 + 프리앰블 | ~604 토큰 | ~400 토큰 | ~500 토큰 | ~1,094 토큰 |
+| **합계 (추정)** | **~1,266 토큰** | **~877 토큰** | **~1,099 토큰** | **~4,364 토큰** |
+
+> log.yml, anomaly.yml의 지침 파일 토큰 수(477, 599)는 tiktoken gpt-4o 인코더로 2026-04-24 실측 확인.
+> llama-server 로그 실행 토큰은 GPU 환경에서 추후 확인 예정.
 
 ### 절감 비율
 
-| 비교 | 토큰 수 | 비율 |
-|------|---------|------|
-| config.yml (기준) | 4,364 | 1.0× |
-| query.yml (실측) | 1,266 | **3.4× 절감** |
+| 비교 | 지침 토큰 (실측) | 합계 추정 | 비율 |
+|------|-----------------|-----------|------|
+| config.yml (기준) | 3,270 | 4,364 | 1.0× |
+| query.yml | 662 | ~1,266 | **3.4× 절감** |
+| log.yml | 477 | ~877 | **~5.0× 절감** |
+| anomaly.yml | 599 | ~1,099 | **~4.0× 절감** |
 
 > **초기 예상(~700 토큰)과 차이 원인:**  
 > NAT ReAct 프리앰블, 툴 스키마 JSON 직렬화, OpenAI function-calling 오버헤드가  
@@ -103,14 +108,15 @@ LangChain 이스케이프 오류 없이 정상 파싱.
 
 ## 알려진 한계
 
-- log.yml, anomaly.yml의 실제 토큰 수는 llama-server 로그로 미확인 (추정값 사용)
+- log.yml, anomaly.yml의 지침 파일 토큰 수: tiktoken gpt-4o로 2026-04-24 확인 (477, 599 토큰)
+- llama-server 실행 토큰 수(전체 시스템 프롬프트 포함)는 GPU 환경에서 추후 확인
 - `nat-traces.jsonl`의 WORKFLOW_END 이벤트에 `token_usage` 필드가 `null`로 기록됨  
-  → 토큰 측정은 llama-server 서버 로그 또는 OpenAI API usage 필드 직접 확인 필요
+  → 토큰 측정에 nat-traces 사용 불가; llama-server 서버 로그 또는 tiktoken 활용
 
 ---
 
 ## 다음 스텝
 
-- **Phase 4-B**: `gateway/stub.py` → Hive 웹훅 연동 (`docs/dev-steps/step-07b-*`)
+- **Phase 4-B 구현 완료:** `gateway/hive_gateway.py` 존재 — E2E 구조 검증 완료 (`docs/dev-steps/step-09a-hive-gateway-e2e-results.md`)
+- **재검증 조건:** NAT serve를 OpenAI 백엔드로 재시작 후 완전한 E2E PASS 확인 필요
 - GPU 환경 확보 시 llama-server 재테스트 (`-ngl 99`)
-- log.yml / anomaly.yml 실제 토큰 수 측정
