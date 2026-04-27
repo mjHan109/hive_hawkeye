@@ -21,10 +21,15 @@ _LIMIT_RE = re.compile(r"(\d+)\s*건")
 _DEFAULT_LIMIT = 10
 _MAX_LIMIT = 100
 
-# 집계 의도 → NAT count fall-through
+# 집계 의도 (history 패스 스킵용 — 이력 표 대신 타입 집계)
 _COUNT_KEYWORDS = frozenset(["집계", "타입별", "장비별", "몇 건씩", "분류", "유형별", "종류별", "건수"])
-# 해석 의도 → interpret tier fall-through (raw table 대신 LLM 해석이 적합)
+# 해석 의도 → interpret tier / cache fall-through (raw table 대신 LLM 해석이 적합)
 _INTERPRET_KEYWORDS = frozenset(["요약", "분석", "설명", "이유", "원인", "평가", "어때", "상황"])
+
+# 미복구 현황 직접 조회 패턴
+_UNREC_RE = re.compile(r"미복구|미처리.*알람|알람.*미처리")
+# 타입별 집계 직접 조회 패턴
+_TYPE_COUNT_RE = re.compile(r"타입별\s*(집계|건수|현황|알람)|타입\s*집계")
 
 
 def parse_history_query(text: str) -> dict[str, Any] | None:
@@ -93,21 +98,65 @@ def fetch_history_markdown(hours: int, event_levels: list[int], limit: int) -> s
     return build_summary_ko(rows, truncated=False, kind="event_hist", page=pagination)
 
 
+def fetch_unrecovered_markdown() -> str:
+    """미복구 긴급+높음 알람을 DB에서 직접 조회해 마크다운으로 반환한다."""
+    from nms_alarm_query.nms_db.display import build_summary_ko
+    from nms_alarm_query.nms_db.scope import mch_scope_params
+    from nms_alarm_query.nms_db.session import run_query
+    from nms_alarm_query.nms_db.sql_templates import pick_unrecovered_sql
+
+    params: dict[str, Any] = {
+        "_event_levels": [1, 2],
+        "max_rows": 50,
+        **mch_scope_params(),
+    }
+    rows = run_query(pick_unrecovered_sql(), params)
+    return build_summary_ko(rows, truncated=len(rows) >= 50, kind="event_state")
+
+
+def fetch_type_count_markdown() -> str:
+    """미복구 알람 타입별 집계를 DB에서 직접 조회해 마크다운으로 반환한다."""
+    from nms_alarm_query.nms_db.display import build_summary_ko
+    from nms_alarm_query.nms_db.session import run_query
+    from nms_alarm_query.nms_db.sql_templates import pick_count_by_type_sql
+
+    params: dict[str, Any] = {"_event_levels": [1, 2], "max_rows": 30}
+    rows = run_query(pick_count_by_type_sql(), params)
+    return build_summary_ko(rows, truncated=False, kind="count_by_type")
+
+
 def try_fast_path(text: str) -> str | None:
     """패턴 감지 시 마크다운 응답 문자열 반환. 미감지·오류 시 None (LLM fall-through)."""
+    # 1. 이력 조회 (지난/최근 N시간)
     params = parse_history_query(text)
-    if params is None:
-        logger.debug("fast-path miss: %s", text[:80])
-        return None
-    logger.info(
-        "fast-path hit: hours=%s levels=%s limit=%s query=%s",
-        params["hours"],
-        params["event_levels"],
-        params["limit"],
-        text[:60],
-    )
-    try:
-        return fetch_history_markdown(**params)
-    except Exception:
-        logger.exception("fast-path DB error — falling through to LLM")
-        return None
+    if params is not None:
+        logger.info(
+            "fast-path hit(hist): hours=%s levels=%s limit=%s query=%s",
+            params["hours"], params["event_levels"], params["limit"], text[:60],
+        )
+        try:
+            return fetch_history_markdown(**params)
+        except Exception:
+            logger.exception("fast-path hist DB error — falling through")
+            return None
+
+    # 2. 미복구 현황 (해석 의도 없는 경우만)
+    if _UNREC_RE.search(text) and not any(k in text for k in _INTERPRET_KEYWORDS):
+        logger.info("fast-path hit(unrec): query=%s", text[:60])
+        try:
+            return fetch_unrecovered_markdown()
+        except Exception:
+            logger.exception("fast-path unrec DB error — falling through")
+            return None
+
+    # 3. 타입별 집계 (해석 의도 없는 경우만)
+    if _TYPE_COUNT_RE.search(text) and not any(k in text for k in _INTERPRET_KEYWORDS):
+        logger.info("fast-path hit(type_count): query=%s", text[:60])
+        try:
+            return fetch_type_count_markdown()
+        except Exception:
+            logger.exception("fast-path type_count DB error — falling through")
+            return None
+
+    logger.debug("fast-path miss: %s", text[:80])
+    return None

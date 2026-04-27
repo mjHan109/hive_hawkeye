@@ -15,6 +15,7 @@ from aiohttp import web
 
 from web_nat_chat import config as config_module
 from web_nat_chat.config import error_log_root
+from web_nat_chat.config import interpret_cache_ttl
 from web_nat_chat.config import nat_base_url
 from web_nat_chat.config import nat_chat_path
 from web_nat_chat.config import nat_chat_temperature
@@ -22,12 +23,29 @@ from web_nat_chat.config import web_chat_display_model
 from web_nat_chat.config import web_port
 from web_nat_chat.fast_path import try_fast_path
 from web_nat_chat.interpret import try_interpret_tier
+from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
 
 # ---------------------------------------------------------------------------
 # Semantic Router — intent → specialized NAT instance
 # ---------------------------------------------------------------------------
 _COUNT_KEYWORDS = ["집계", "타입별", "장비별", "몇 건씩", "분류", "유형별", "종류별", "건수"]
 _HISTORY_KEYWORDS = ["이력", "지난", "최근", "시간 이내", "기간", "시간대", "발생 시간"]
+
+# 캐시 서비스 대상: NMS 관련 + 요약/분석 의도 + 특정 장비 지정 없음
+_NMS_CONTEXT_KEYWORDS = frozenset(["알람", "이력", "장애", "이벤트", "미복구", "집계", "현황", "포트"])
+_SUMMARY_INTENT_KEYWORDS = frozenset(["요약", "상황", "분석", "어때", "어떤가", "평가"])
+_MCH_SPECIFIC_RE = __import__("re").compile(r"장비\s*\d+|\d+번\s*장비")
+
+
+def _is_cacheable_summary(text: str) -> bool:
+    """캐시 결과를 서빙할 수 있는 요약성 NMS 질의인지 판단.
+    특정 장비 지정이 있으면 False (범용 요약으로 대응 불가).
+    """
+    if _MCH_SPECIFIC_RE.search(text):
+        return False
+    has_nms = any(k in text for k in _NMS_CONTEXT_KEYWORDS)
+    has_summary = any(k in text for k in _SUMMARY_INTENT_KEYWORDS)
+    return has_nms and has_summary
 
 _NAT_COUNT_URL: str | None = os.environ.get("NAT_COUNT_URL") or None   # e.g. http://127.0.0.1:8082
 _NAT_HISTORY_URL: str | None = os.environ.get("NAT_HISTORY_URL") or None  # e.g. http://127.0.0.1:8083
@@ -226,7 +244,18 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         logger.info("fast-path ok: elapsed_ms=%s", fp_ms)
         return web.json_response({"reply": fp_reply, "meta": {"elapsed_ms": fp_ms, "model": "fast-path"}})
 
-    # ── Interpretation Tier: NMS 키워드 → DB 번들 + LLM 해석 (1회 호출) ─────
+    # ── Summary Cache: 사전 연산된 EXAONE 요약 반환 (캐시 히트 시 즉시) ──────
+    if _is_cacheable_summary(last_user_text):
+        cached = get_cached_summary()
+        if cached is not None:
+            result, age_s = cached
+            age_label = f"{age_s // 60}분" if age_s >= 60 else f"{age_s}초"
+            reply = f"_(캐시: {age_label} 전 기준, 최근 24시간)_\n\n{result}"
+            logger.info("cache hit: age_s=%s query=%s", age_s, last_user_text[:60])
+            return web.json_response({"reply": reply, "meta": {"elapsed_ms": 0, "model": "interpret-cached", "cache_age_s": age_s}})
+        logger.info("cache cold — falling through to live interpret: query=%s", last_user_text[:60])
+
+    # ── Interpretation Tier: 캐시 미준비 또는 비요약 NMS 질의 → live LLM ────
     it_t0 = time.perf_counter()
     it_reply = await try_interpret_tier(last_user_text)
     if it_reply is not None:
@@ -344,8 +373,27 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         )
 
 
+async def _on_startup(app: web.Application) -> None:
+    import asyncio as _asyncio
+    ttl = interpret_cache_ttl()
+    task = _asyncio.create_task(run_cache_scheduler(ttl))
+    app["_cache_task"] = task
+
+
+async def _on_cleanup(app: web.Application) -> None:
+    task = app.get("_cache_task")
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except Exception:
+            pass
+
+
 def create_app() -> web.Application:
     app = web.Application()
+    app.on_startup.append(_on_startup)
+    app.on_cleanup.append(_on_cleanup)
     app.router.add_get("/", handle_index)
     app.router.add_post("/api/chat", handle_chat)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404

@@ -188,6 +188,15 @@ def _model_name_from_nat_workflow_yaml(path: Path) -> str | None:
     return s or None
 
 
+def interpret_cache_ttl() -> int:
+    """summary cache 갱신 주기(초). 기본 300초(5분). 최소 60초."""
+    raw = os.environ.get("INTERPRET_CACHE_TTL_SECONDS", "300").strip()
+    try:
+        return max(60, int(raw))
+    except ValueError:
+        return 300
+
+
 def llm_base_url() -> str:
     """llama-server 직접 URL (NAT ReAct 우회).
 
