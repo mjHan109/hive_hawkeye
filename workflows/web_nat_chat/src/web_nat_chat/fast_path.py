@@ -1,0 +1,108 @@
+"""Fast Path: 패턴 감지 쿼리를 LLM 없이 직접 DB로 처리한다.
+
+감지에 실패하거나 DB 오류 시 None을 반환 → 호출자가 LLM 경로로 fall-through.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# ── Pattern matchers ──────────────────────────────────────────────────────────
+
+_HOURS_RE = re.compile(r"(?:지난|최근)\s*(\d+)\s*시간")
+_LEVEL_URGENT = re.compile(r"긴급")
+_LEVEL_HIGH = re.compile(r"높음")
+_LIMIT_RE = re.compile(r"(\d+)\s*건")
+
+_DEFAULT_LIMIT = 10
+_MAX_LIMIT = 100
+
+# count/집계 의도 쿼리는 fast path가 가로채지 않고 NAT count로 fall-through
+_COUNT_KEYWORDS = frozenset(["집계", "타입별", "장비별", "몇 건씩", "분류", "유형별", "종류별", "건수"])
+
+
+def parse_history_query(text: str) -> dict[str, Any] | None:
+    """'지난/최근 N시간 이력' 패턴을 파싱해 파라미터 dict를 반환한다. 미감지 시 None."""
+    m = _HOURS_RE.search(text)
+    if not m:
+        return None
+    if any(k in text for k in _COUNT_KEYWORDS):
+        logger.debug("fast-path skip (count intent): %s", text[:80])
+        return None
+    hours = int(m.group(1))
+    levels: list[int] = []
+    if _LEVEL_URGENT.search(text):
+        levels.append(1)
+    if _LEVEL_HIGH.search(text):
+        levels.append(2)
+    if not levels:
+        levels = [1, 2]
+    limit_m = _LIMIT_RE.search(text)
+    limit = int(limit_m.group(1)) if limit_m else _DEFAULT_LIMIT
+    return {
+        "hours": hours,
+        "event_levels": sorted(levels),
+        "limit": min(max(1, limit), _MAX_LIMIT),
+    }
+
+
+def fetch_history_markdown(hours: int, event_levels: list[int], limit: int) -> str:
+    """DB에서 이력을 직접 조회해 마크다운 문자열을 반환한다."""
+    from nms_alarm_query.nms_db.display import build_summary_ko
+    from nms_alarm_query.nms_db.scope import mch_scope_params
+    from nms_alarm_query.nms_db.session import run_query
+    from nms_alarm_query.nms_db.sql_templates import (
+        pick_count_recent_critical_sql,
+        pick_recent_critical_sql,
+    )
+    from nms_alarm_query.register import clamp_hours, compute_window_start_utc
+
+    h = clamp_hours(hours)
+    ws = compute_window_start_utc(h)
+    base_params: dict[str, Any] = {
+        "_event_levels": event_levels,
+        "window_start": ws,
+        **mch_scope_params(),
+    }
+
+    count_rows = run_query(pick_count_recent_critical_sql(), base_params)
+    if count_rows:
+        r = count_rows[0]
+        total = int(r.get("total_count") or r.get("TOTAL_COUNT") or next(iter(r.values())))
+    else:
+        total = 0
+
+    rows = run_query(pick_recent_critical_sql(), {**base_params, "page_offset": 0, "page_limit": limit})
+
+    pagination = {
+        "hours": h,
+        "total_count": total,
+        "offset": 0,
+        "limit": limit,
+        "has_more": total > limit,
+    }
+    return build_summary_ko(rows, truncated=False, kind="event_hist", page=pagination)
+
+
+def try_fast_path(text: str) -> str | None:
+    """패턴 감지 시 마크다운 응답 문자열 반환. 미감지·오류 시 None (LLM fall-through)."""
+    params = parse_history_query(text)
+    if params is None:
+        logger.debug("fast-path miss: %s", text[:80])
+        return None
+    logger.info(
+        "fast-path hit: hours=%s levels=%s limit=%s query=%s",
+        params["hours"],
+        params["event_levels"],
+        params["limit"],
+        text[:60],
+    )
+    try:
+        return fetch_history_markdown(**params)
+    except Exception:
+        logger.exception("fast-path DB error — falling through to LLM")
+        return None

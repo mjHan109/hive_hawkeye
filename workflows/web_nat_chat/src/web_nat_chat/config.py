@@ -13,6 +13,18 @@ try:
 except ImportError:  # pragma: no cover — pyproject 에 pyyaml 고정
     yaml = None  # type: ignore[misc, assignment]
 
+import re as _re
+
+
+def _expand_shell_var(s: str) -> str:
+    """Expand ${VAR:-default} and ${VAR} and $VAR using os.environ."""
+    def _sub(m: _re.Match) -> str:
+        var, default = m.group(1), m.group(2) or ""
+        return os.environ.get(var, default)
+    s = _re.sub(r'\$\{(\w+)(?::-(.*?))?\}', _sub, s)
+    s = _re.sub(r'\$(\w+)', lambda m: os.environ.get(m.group(1), m.group(0)), s)
+    return s
+
 
 def _load_dotenv_files() -> None:
     """``web-nat-chat`` 를 저장소 어느 경로에서 실행하든 ``workflows/web_nat_chat/.env`` 가 반영되게 한다.
@@ -172,7 +184,7 @@ def _model_name_from_nat_workflow_yaml(path: Path) -> str | None:
     mn = block.get("model_name")
     if mn is None:
         return None
-    s = str(mn).strip()
+    s = _expand_shell_var(str(mn).strip())
     return s or None
 
 

@@ -3,3 +3,8 @@ members = ["core", "tools"]
 
 [tool.ruff]
 line-length = 100
+
+[dependency-groups]
+dev = [
+    "fastapi>=0.136.1",
+]

@@ -20,6 +20,26 @@ from web_nat_chat.config import nat_chat_path
 from web_nat_chat.config import nat_chat_temperature
 from web_nat_chat.config import web_chat_display_model
 from web_nat_chat.config import web_port
+from web_nat_chat.fast_path import try_fast_path
+
+# ---------------------------------------------------------------------------
+# Semantic Router — intent → specialized NAT instance
+# ---------------------------------------------------------------------------
+_COUNT_KEYWORDS = ["집계", "타입별", "장비별", "몇 건씩", "분류", "유형별", "종류별", "건수"]
+_HISTORY_KEYWORDS = ["이력", "지난", "최근", "시간 이내", "기간", "시간대", "발생 시간"]
+
+_NAT_COUNT_URL: str | None = os.environ.get("NAT_COUNT_URL") or None   # e.g. http://127.0.0.1:8082
+_NAT_HISTORY_URL: str | None = os.environ.get("NAT_HISTORY_URL") or None  # e.g. http://127.0.0.1:8083
+
+
+def _route_nat_url(user_text: str) -> str:
+    """Return NAT base URL best suited for the query intent."""
+    t = user_text.lower()
+    if _NAT_COUNT_URL and any(k in t for k in _COUNT_KEYWORDS):
+        return f"{_NAT_COUNT_URL}{nat_chat_path()}"
+    if _NAT_HISTORY_URL and any(k in t for k in _HISTORY_KEYWORDS):
+        return f"{_NAT_HISTORY_URL}{nat_chat_path()}"
+    return f"{nat_base_url()}{nat_chat_path()}"
 
 logger = logging.getLogger(__name__)
 
@@ -193,9 +213,25 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
             status=400,
         )
 
-    url = f"{nat_base_url()}{nat_chat_path()}"
+    last_user_text = next(
+        (m["content"] for m in reversed(messages) if m.get("role") == "user"), text
+    )
+
+    # ── Fast Path: 패턴 감지 쿼리는 LLM 없이 직접 DB 처리 ────────────────
+    fp_t0 = time.perf_counter()
+    fp_reply = try_fast_path(last_user_text)
+    if fp_reply is not None:
+        fp_ms = round((time.perf_counter() - fp_t0) * 1000)
+        logger.info("fast-path ok: elapsed_ms=%s", fp_ms)
+        return web.json_response({"reply": fp_reply, "meta": {"elapsed_ms": fp_ms, "model": "fast-path"}})
+
+    url = _route_nat_url(last_user_text)
+    logger.info("router → %s (query: %s)", url, last_user_text[:60])
+    # NAT is stateless — send only the last user message to avoid context poisoning
+    # from accumulated conversation history (especially bad EXAONE responses).
+    nat_messages = [{"role": "user", "content": last_user_text}]
     payload = {
-        "messages": messages,
+        "messages": nat_messages,
         "stream": False,
         "temperature": nat_chat_temperature(),
     }

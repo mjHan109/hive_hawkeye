@@ -68,10 +68,15 @@ def effective_critical_event_level(config_level: int) -> int:
     return int(raw)
 
 
-def resolve_event_levels_from_params(data: dict | None, config_level: int) -> list[int]:
+def resolve_event_levels_from_params(
+    data: dict | None,
+    config_level: int,
+    default_levels: list[int] | None = None,
+) -> list[int]:
     """params_json 의 ``event_levels``(정수 배열)로 조회 레벨을 지정하거나, 없으면 설정·환경의 단일 레벨 1개.
 
     예: 긴급·높음을 함께 보려면 본 PoC 기본 ``[1, 2]`` (타 현장이면 코드에 맞게).
+    ``default_levels`` 가 설정돼 있으면 런타임 미지정 시 그 값을 기본으로 사용한다.
     """
     if data and data.get("event_levels") is not None:
         raw = data["event_levels"]
@@ -87,6 +92,8 @@ def resolve_event_levels_from_params(data: dict | None, config_level: int) -> li
             if lv < 1 or lv > 99:
                 raise ValueError(f"EVENT_LEVEL 은 1~99 범위여야 합니다: {lv}")
         return list(levels)
+    if default_levels:
+        return sorted({int(x) for x in default_levels})
     return [effective_critical_event_level(config_level)]
 
 
@@ -98,6 +105,10 @@ class GetRecentCriticalAlarmsConfig(FunctionBaseConfig, name="get_recent_critica
 
     critical_event_level: int = Field(
         default=1, ge=1, le=99, description="단일 레벨 조회 시 긴급 EVENT_LEVEL (본 PoC: 1)"
+    )
+    default_event_levels: list[int] | None = Field(
+        default=None,
+        description="LLM이 event_levels를 지정하지 않을 때 사용할 기본 레벨 목록. 예: [1, 2] (긴급+높음). None이면 critical_event_level 단일값 사용.",
     )
     default_limit: int = Field(default=10, ge=1, le=500, description="한 번에 반환할 행 수 기본값")
     max_limit: int = Field(default=100, ge=1, le=5000, description="한 번에 요청 가능한 최대 행 수")
@@ -112,7 +123,7 @@ async def register_get_recent_critical_alarms(
     """등록: ``get_recent_critical_alarms`` 툴."""
 
     async def get_recent_critical_alarms(
-        hours: int,
+        hours: int = 24,
         event_levels: list[int] | None = None,
         offset: int = 0,
         limit: int = 0,
@@ -137,7 +148,7 @@ async def register_get_recent_critical_alarms(
             data["event_levels"] = event_levels
         h = clamp_hours(int(hours))
         ws = compute_window_start_utc(h)
-        levels = resolve_event_levels_from_params(data, config.critical_event_level)
+        levels = resolve_event_levels_from_params(data, config.critical_event_level, config.default_event_levels)
         base_params: dict[str, Any] = {"_event_levels": levels, "window_start": ws}
         base_params.update(_mch_scope_params())  # no-op when NMS_SCOPE_MCH_ID is unset
 

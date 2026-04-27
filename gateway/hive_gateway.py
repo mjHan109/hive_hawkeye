@@ -147,21 +147,37 @@ async def _get_agent():
 
         logger.info("Initializing Hive NMS Alarm Agent (first request)...")
 
-        # Hive orchestration LLM — use OPENAI_API_KEY (same as NAT) by default
-        api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-        if not api_key:
-            try:
-                from framework.runner.runner import get_claude_code_token
-                api_key = get_claude_code_token()
-            except Exception:
-                pass
-        if not api_key:
-            logger.warning("No OPENAI_API_KEY or ANTHROPIC_API_KEY — Hive LLM calls will fail")
+        from exports.nms_alarm_agent.config import default_config as _default_cfg
 
-        hive_model = os.environ.get("HIVE_MODEL", "gpt-4o-mini")
-        max_tokens = 16384 if "gpt-4o-mini" in hive_model else 4096
-        logger.info("Hive orchestration model: %s (max_tokens=%d)", hive_model, max_tokens)
-        config = RuntimeConfig(model=hive_model, api_key=api_key, max_tokens=max_tokens)
+        # HIVE_MODEL: explicit override; otherwise fall back to ~/.hive/configuration.json
+        hive_model = os.environ.get("HIVE_MODEL") or _default_cfg.model
+        # Support both HIVE_API_BASE and HIVE_API_BASE_URL (common typo)
+        hive_api_base = os.environ.get("HIVE_API_BASE") or os.environ.get("HIVE_API_BASE_URL") or None
+
+        # API key: for Anthropic models prefer Claude Code token over OPENAI_API_KEY
+        # (OPENAI_API_KEY may be set to a local-server dummy like sk-no-key-required)
+        is_anthropic = hive_model.startswith("anthropic/") or hive_model.startswith("claude")
+        if is_anthropic and not hive_api_base:
+            api_key = os.environ.get("ANTHROPIC_API_KEY") or None
+            if not api_key:
+                try:
+                    from framework.runner.runner import get_claude_code_token
+                    api_key = get_claude_code_token()
+                    logger.info("Using Claude Code subscription token for Hive orchestration")
+                except Exception:
+                    pass
+        else:
+            api_key = os.environ.get("HIVE_API_KEY") or os.environ.get("OPENAI_API_KEY") or None
+
+        if not api_key:
+            logger.warning("No API key found for Hive orchestration — LLM calls may fail")
+
+        max_tokens = 4096
+        logger.info(
+            "Hive orchestration model: %s (max_tokens=%d, api_base=%s)",
+            hive_model, max_tokens, hive_api_base or "default",
+        )
+        config = RuntimeConfig(model=hive_model, api_key=api_key, max_tokens=max_tokens, api_base=hive_api_base)
         agent = NmsAlarmAgent(config=config)
         await agent.start()
         logger.info("Hive agent ready — MCP bridge connected, graph loaded")

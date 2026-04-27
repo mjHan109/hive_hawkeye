@@ -42,16 +42,22 @@ def _normalize_database_url(url: str) -> str:
     return u
 
 
+_engine: Engine | None = None
+
+
 def get_engine() -> Engine:
-    """SQLAlchemy 엔진. URL 예: ``oracle+oracledb://...``, ``mysql+pymysql://...``."""
-    url = _normalize_database_url(os.environ.get(_ENV_DATABASE_URL, ""))
-    if not url:
-        msg = (
-            f"환경변수 {_ENV_DATABASE_URL} 가 설정되어 있어야 합니다. "
-            "예: oracle+oracledb://user:pass@host:1521/?service_name=ORCL"
-        )
-        raise RuntimeError(msg)
-    return create_engine(url, pool_pre_ping=True)
+    """SQLAlchemy 엔진 (프로세스당 한 번 생성 후 재사용). URL 예: ``oracle+oracledb://...``, ``mysql+pymysql://...``."""
+    global _engine
+    if _engine is None:
+        url = _normalize_database_url(os.environ.get(_ENV_DATABASE_URL, ""))
+        if not url:
+            msg = (
+                f"환경변수 {_ENV_DATABASE_URL} 가 설정되어 있어야 합니다. "
+                "예: oracle+oracledb://user:pass@host:1521/?service_name=ORCL"
+            )
+            raise RuntimeError(msg)
+        _engine = create_engine(url, pool_pre_ping=True)
+    return _engine
 
 
 def run_query(

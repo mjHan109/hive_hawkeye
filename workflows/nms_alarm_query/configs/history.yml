@@ -1,0 +1,48 @@
+# Narrow-task: 최근 알람 이력 조회 (1 tool, native tool calling).
+# Start: nat serve --config_file configs/history.yml --port 8083
+
+llms:
+  agent_llm:
+    _type: openai
+    base_url: "${NAT_OPENAI_BASE_URL:-https://api.openai.com/v1}"
+    model_name: "${NAT_OPENAI_MODEL:-gpt-4o-mini}"
+    temperature: 0.0
+    max_tokens: 512
+    max_retries: 0
+    retry_on_status_codes: [500, 502, 503, 504]
+    retry_on_errors: []
+
+functions:
+  get_recent_critical_alarms:
+    _type: get_recent_critical_alarms
+    critical_event_level: 1
+    default_event_levels: [1, 2]
+    default_limit: 5
+    max_limit: 20
+    max_offset: 10000
+
+workflow:
+  _type: react_agent
+  llm_name: agent_llm
+  tool_names:
+    - get_recent_critical_alarms
+  use_native_tool_calling: false
+  max_tool_calls: 4
+  verbose: false
+  retry_agent_response_parsing_errors: true
+  parse_agent_response_max_retries: 2
+  tool_call_max_retries: 1
+  additional_instructions: "file://../../../prompts/nms_history_instructions.md"
+
+general:
+  telemetry:
+    tracing:
+      file_traces:
+        _type: file
+        output_path: ./nat-traces.jsonl
+        project: nms-history
+        mode: append
+        enable_rolling: true
+        max_file_size: 10485760
+        max_files: 5
+        cleanup_on_init: false
