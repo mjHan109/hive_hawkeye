@@ -21,8 +21,10 @@ _LIMIT_RE = re.compile(r"(\d+)\s*건")
 _DEFAULT_LIMIT = 10
 _MAX_LIMIT = 100
 
-# count/집계 의도 쿼리는 fast path가 가로채지 않고 NAT count로 fall-through
+# 집계 의도 → NAT count fall-through
 _COUNT_KEYWORDS = frozenset(["집계", "타입별", "장비별", "몇 건씩", "분류", "유형별", "종류별", "건수"])
+# 해석 의도 → interpret tier fall-through (raw table 대신 LLM 해석이 적합)
+_INTERPRET_KEYWORDS = frozenset(["요약", "분석", "설명", "이유", "원인", "평가", "어때", "상황"])
 
 
 def parse_history_query(text: str) -> dict[str, Any] | None:
@@ -32,6 +34,9 @@ def parse_history_query(text: str) -> dict[str, Any] | None:
         return None
     if any(k in text for k in _COUNT_KEYWORDS):
         logger.debug("fast-path skip (count intent): %s", text[:80])
+        return None
+    if any(k in text for k in _INTERPRET_KEYWORDS):
+        logger.debug("fast-path skip (interpret intent): %s", text[:80])
         return None
     hours = int(m.group(1))
     levels: list[int] = []

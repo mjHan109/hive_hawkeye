@@ -21,6 +21,7 @@ from web_nat_chat.config import nat_chat_temperature
 from web_nat_chat.config import web_chat_display_model
 from web_nat_chat.config import web_port
 from web_nat_chat.fast_path import try_fast_path
+from web_nat_chat.interpret import try_interpret_tier
 
 # ---------------------------------------------------------------------------
 # Semantic Router — intent → specialized NAT instance
@@ -224,6 +225,14 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         fp_ms = round((time.perf_counter() - fp_t0) * 1000)
         logger.info("fast-path ok: elapsed_ms=%s", fp_ms)
         return web.json_response({"reply": fp_reply, "meta": {"elapsed_ms": fp_ms, "model": "fast-path"}})
+
+    # ── Interpretation Tier: NMS 키워드 → DB 번들 + LLM 해석 (1회 호출) ─────
+    it_t0 = time.perf_counter()
+    it_reply = await try_interpret_tier(last_user_text)
+    if it_reply is not None:
+        it_ms = round((time.perf_counter() - it_t0) * 1000)
+        logger.info("interpret-tier ok: elapsed_ms=%s", it_ms)
+        return web.json_response({"reply": it_reply, "meta": {"elapsed_ms": it_ms, "model": "interpret"}})
 
     url = _route_nat_url(last_user_text)
     logger.info("router → %s (query: %s)", url, last_user_text[:60])

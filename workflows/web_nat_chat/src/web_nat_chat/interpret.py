@@ -1,0 +1,215 @@
+"""Interpretation Tier: NMS 키워드 감지 → DB 번들(코드) → LLM 해석(1회 호출).
+
+Fast Path 미감지 쿼리 중 NMS 관련 질의를 처리한다.
+- DB 3종 조회는 코드가 직접 처리 (파라미터 오매핑 없음)
+- LLM 1회 호출: 단순 해석 지시 ~50토큰 + 컴팩트 번들 ~250토큰
+- llama-server 직접 호출 (NAT ReAct 우회)
+- 실패·비NMS 쿼리 시 None → 호출자가 NAT fallback으로 fall-through
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from typing import Any
+
+import httpx
+
+from web_nat_chat.config import llm_base_url, llm_model_name, nat_chat_temperature
+
+logger = logging.getLogger(__name__)
+
+# ── NMS 쿼리 감지 키워드 ─────────────────────────────────────────────────────
+# Fast Path의 _HOURS_RE 패턴 미감지 + 이 키워드 포함 → 해석 티어로 진입
+# app.py의 _HISTORY_KEYWORDS/_COUNT_KEYWORDS(라우팅용)와 목적이 다름 (진입 감지용)
+_NMS_KEYWORDS = frozenset([
+    "알람", "이력", "집계", "장비", "미복구", "이상", "현황",
+    "긴급", "높음", "레벨", "타입", "포트", "다운", "이벤트",
+    "발생", "요약", "분석", "상황", "건수", "장애",
+])
+
+# 해석 티어 시스템 프롬프트 (~50토큰)
+_SYSTEM_PROMPT = (
+    "당신은 NMS 알람 데이터 해석 보조입니다. "
+    "아래 DB 데이터를 참고해 사용자 질문에 한국어로 간결하게 답하세요. "
+    "긴급=레벨1, 높음=레벨2입니다. "
+    "데이터가 질문과 관련 없으면 '조회 범위 밖'이라고 안내하세요."
+)
+
+# 컴팩트 번들 상한 (DB 건수)
+_BUNDLE_HIST_LIMIT = 3      # 이력 최근 N건
+_BUNDLE_COUNT_LIMIT = 5     # 타입별 집계 상위 N타입
+_BUNDLE_UNREC_LIMIT = 5     # 미복구 알람 N건
+
+
+def _is_nms_query(text: str) -> bool:
+    return any(k in text for k in _NMS_KEYWORDS)
+
+
+def _fmt_ts_short(v: Any) -> str:
+    """YYYY-MM-DD HH:MM:SS → MM-DD HH:MM (한 칸 압축)."""
+    s = str(v or "")
+    if len(s) >= 16 and s[4] == "-":
+        return s[5:16]
+    return s[:11]
+
+
+def _compact_event_msg(msg: str | None) -> str:
+    """이벤트 메시지를 ~20자로 압축."""
+    if not msg:
+        return ""
+    m = str(msg).strip()
+    # 이용률 이벤트 압축
+    u = re.search(r"이용률.*?현재\[([0-9.]+)%\].*?기준\[([0-9.]+)%\]", m)
+    if u:
+        return f"이용률{u.group(1)}%(기준{u.group(2)}%초과)"
+    # 응답시간 이벤트 압축
+    r2 = re.search(r"응답.*?현재\[([0-9.]+ms)\]", m)
+    if r2:
+        return f"응답시간{r2.group(1)}초과"
+    # 포트 다운
+    if "포트 다운" in m or "Port Down" in m.lower():
+        return "포트다운"
+    # 서비스 포트 다운
+    if "서비스 포트" in m:
+        return "서비스포트다운"
+    return m[:25]
+
+
+def _build_compact_bundle(
+    rows_hist: list[dict],
+    rows_cnt: list[dict],
+    rows_unrec: list[dict],
+    hours: int = 24,
+) -> str:
+    """3종 DB 결과를 컴팩트 텍스트 번들로 조합한다."""
+    parts: list[str] = []
+
+    # 이력
+    if rows_hist:
+        items = []
+        for r in rows_hist:
+            lvl = r.get("EVENT_LEVEL", "?")
+            mch = r.get("MCH_ID", "?")
+            ts = _fmt_ts_short(r.get("OCCUR_DT"))
+            msg = _compact_event_msg(r.get("EVENT_MSG"))
+            items.append(f"L{lvl} 장{mch} {ts} {msg}")
+        parts.append(f"[이력{hours}h {len(rows_hist)}건] " + " | ".join(items))
+    else:
+        parts.append(f"[이력{hours}h] 없음")
+
+    # 타입별 집계
+    if rows_cnt:
+        cnt_parts = [
+            f"{r.get('equipment_type_cd', '?')}={r.get('alarm_count', 0)}"
+            for r in rows_cnt
+        ]
+        parts.append("[타입집계] " + " ".join(cnt_parts))
+    else:
+        parts.append("[타입집계] 없음")
+
+    # 미복구
+    if rows_unrec:
+        items = []
+        for r in rows_unrec:
+            eid = r.get("EVENT_ID", "?")
+            lvl = r.get("EVENT_LEVEL", "?")
+            ts = _fmt_ts_short(r.get("LAST_OCCUR_DT"))
+            msg = _compact_event_msg(r.get("EVENT_MSG"))
+            items.append(f"{eid} L{lvl} {ts} {msg}")
+        parts.append(f"[미복구 {len(rows_unrec)}건] " + " | ".join(items))
+    else:
+        parts.append("[미복구] 없음")
+
+    return "\n".join(parts)
+
+
+def _fetch_bundle_compact() -> tuple[str, int]:
+    """동기: 3종 DB 조회 → 컴팩트 번들 문자열, 총 DB 행 수."""
+    from nms_alarm_query.nms_db.scope import mch_scope_params
+    from nms_alarm_query.nms_db.session import run_query
+    from nms_alarm_query.nms_db.sql_templates import (
+        pick_count_by_type_sql,
+        pick_recent_critical_sql,
+        pick_unrecovered_sql,
+    )
+    from nms_alarm_query.register import compute_window_start_utc
+
+    scope = mch_scope_params()
+    ws = compute_window_start_utc(24)
+    event_levels = [1, 2]
+
+    rows_hist = run_query(
+        pick_recent_critical_sql(),
+        {"_event_levels": event_levels, "window_start": ws,
+         "page_offset": 0, "page_limit": _BUNDLE_HIST_LIMIT, **scope},
+    )
+    rows_cnt = run_query(
+        pick_count_by_type_sql(),
+        {"_event_levels": event_levels, "max_rows": _BUNDLE_COUNT_LIMIT},
+    )
+    rows_unrec = run_query(
+        pick_unrecovered_sql(),
+        {"_event_levels": event_levels, "max_rows": _BUNDLE_UNREC_LIMIT, **scope},
+    )
+
+    total_rows = len(rows_hist) + len(rows_cnt) + len(rows_unrec)
+    bundle = _build_compact_bundle(rows_hist, rows_cnt, rows_unrec, hours=24)
+    return bundle, total_rows
+
+
+async def _llm_interpret(user_text: str, bundle: str) -> str:
+    """llama-server에 직접 POST (NAT ReAct 우회). 단순 해석 지시 + 번들 + 질문."""
+    base = llm_base_url()
+    model = llm_model_name()
+    url = f"{base}/chat/completions"
+    temp = nat_chat_temperature()
+
+    user_msg = f"{bundle}\n\n[질문] {user_text}"
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+        "temperature": temp,
+        "max_tokens": 350,
+    }
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        body = resp.json()
+
+    usage = body.get("usage", {})
+    logger.info(
+        "interpret-tier LLM ok: prompt_tokens=%s completion_tokens=%s",
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+    )
+    return body["choices"][0]["message"]["content"]
+
+
+async def try_interpret_tier(text: str) -> str | None:
+    """NMS 키워드 감지 시 DB 번들 + LLM 해석 반환. 비NMS·실패 시 None (NAT fall-through)."""
+    if not _is_nms_query(text):
+        logger.debug("interpret-tier miss (no NMS keyword): %s", text[:60])
+        return None
+
+    loop = asyncio.get_event_loop()
+    try:
+        bundle, total_rows = await loop.run_in_executor(None, _fetch_bundle_compact)
+    except Exception:
+        logger.exception("interpret-tier DB bundle error — falling through")
+        return None
+
+    logger.info("interpret-tier bundle: total_rows=%s text=%s", total_rows, text[:60])
+
+    try:
+        reply = await _llm_interpret(text, bundle)
+        return reply
+    except Exception:
+        logger.exception("interpret-tier LLM error — falling through")
+        return None

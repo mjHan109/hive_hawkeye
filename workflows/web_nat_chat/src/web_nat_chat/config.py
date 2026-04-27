@@ -188,6 +188,24 @@ def _model_name_from_nat_workflow_yaml(path: Path) -> str | None:
     return s or None
 
 
+def llm_base_url() -> str:
+    """llama-server 직접 URL (NAT ReAct 우회).
+
+    NAT_OPENAI_BASE_URL 이 설정돼 있으면 그 값 (예: ``http://127.0.0.1:8081/v1``),
+    없으면 NAT_HOST:8081/v1 추정값을 반환한다.
+    """
+    raw = os.environ.get("NAT_OPENAI_BASE_URL", "").strip()
+    if raw:
+        return raw.rstrip("/")
+    host = os.environ.get("NAT_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    return f"http://{host}:8081/v1"
+
+
+def llm_model_name() -> str:
+    """해석 티어 LLM 모델명 (llama-server -a 로 지정한 alias)."""
+    return os.environ.get("NAT_OPENAI_MODEL", "local-model").strip() or "local-model"
+
+
 def web_chat_display_model() -> str | None:
     """채팅 UI 메타 줄에 쓸 모델 라벨.
 
