@@ -21,9 +21,15 @@ from web_nat_chat.config import nat_chat_path
 from web_nat_chat.config import nat_chat_temperature
 from web_nat_chat.config import web_chat_display_model
 from web_nat_chat.config import web_port
-from web_nat_chat.fast_path import try_fast_path
+from web_nat_chat.fast_path import (
+    fetch_history_markdown,
+    fetch_type_count_markdown,
+    fetch_unrecovered_markdown,
+    try_fast_path,
+)
 from web_nat_chat.interpret import try_interpret_tier
 from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
+from web_nat_chat.phi3_router import phi3_route
 
 # ---------------------------------------------------------------------------
 # Semantic Router — intent → specialized NAT instance
@@ -244,7 +250,63 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         logger.info("fast-path ok: elapsed_ms=%s", fp_ms)
         return web.json_response({"reply": fp_reply, "meta": {"elapsed_ms": fp_ms, "model": "fast-path"}})
 
-    # ── Summary Cache: 사전 연산된 EXAONE 요약 반환 (캐시 히트 시 즉시) ──────
+    # ── phi3 Router: intent classification → targeted DB fetch (no LLM for data) ──
+    phi3_t0 = time.perf_counter()
+    phi3_result = await phi3_route(last_user_text)
+    phi3_ms = round((time.perf_counter() - phi3_t0) * 1000)
+    if phi3_result is not None:
+        phi3_intent = phi3_result["intent"]
+        phi3_hours = phi3_result["hours"]
+        phi3_levels = phi3_result["levels"]
+        phi3_limit = 10  # default; fast_path regex already handles custom limits
+
+        if phi3_intent == "history":
+            logger.info("phi3-router→history: hours=%s levels=%s elapsed_ms=%s", phi3_hours, phi3_levels, phi3_ms)
+            try:
+                loop = __import__("asyncio").get_event_loop()
+                md = await loop.run_in_executor(
+                    None,
+                    lambda: fetch_history_markdown(phi3_hours, phi3_levels, phi3_limit),
+                )
+                return web.json_response({"reply": md, "meta": {"elapsed_ms": phi3_ms, "model": "phi3+db"}})
+            except Exception:
+                logger.exception("phi3-router history DB error — continuing")
+
+        elif phi3_intent == "unrecovered":
+            logger.info("phi3-router→unrecovered: elapsed_ms=%s", phi3_ms)
+            try:
+                loop = __import__("asyncio").get_event_loop()
+                md = await loop.run_in_executor(None, fetch_unrecovered_markdown)
+                return web.json_response({"reply": md, "meta": {"elapsed_ms": phi3_ms, "model": "phi3+db"}})
+            except Exception:
+                logger.exception("phi3-router unrecovered DB error — continuing")
+
+        elif phi3_intent == "type_count":
+            logger.info("phi3-router→type_count: elapsed_ms=%s", phi3_ms)
+            try:
+                loop = __import__("asyncio").get_event_loop()
+                md = await loop.run_in_executor(None, fetch_type_count_markdown)
+                return web.json_response({"reply": md, "meta": {"elapsed_ms": phi3_ms, "model": "phi3+db"}})
+            except Exception:
+                logger.exception("phi3-router type_count DB error — continuing")
+
+        elif phi3_intent == "analysis":
+            # phi3 confirmed analysis intent → skip cache heuristic, go straight to interpret tier
+            logger.info("phi3-router→analysis: elapsed_ms=%s", phi3_ms)
+            it_t0 = time.perf_counter()
+            it_reply = await try_interpret_tier(last_user_text)
+            if it_reply is not None:
+                it_ms = round((time.perf_counter() - it_t0) * 1000)
+                logger.info("phi3-router analysis→interpret-tier ok: elapsed_ms=%s", it_ms)
+                return web.json_response({"reply": it_reply, "meta": {"elapsed_ms": it_ms, "model": "phi3+analyze"}})
+
+        elif phi3_intent == "unknown":
+            logger.info("phi3-router→unknown: falling through to NAT (elapsed_ms=%s)", phi3_ms)
+            # skip interpret tier entirely, go straight to NAT
+            url = _route_nat_url(last_user_text)
+            # handled by the NAT block below — just fall through
+
+    # ── Summary Cache: 사전 연산된 요약 반환 (캐시 히트 시 즉시) ──────────────
     if _is_cacheable_summary(last_user_text):
         cached = get_cached_summary()
         if cached is not None:

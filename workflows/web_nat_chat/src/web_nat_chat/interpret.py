@@ -1,10 +1,10 @@
-"""Interpretation Tier: NMS 키워드 감지 → DB 번들(코드) → LLM 해석(1회 호출).
+"""Interpretation Tier: NMS keyword detection → DB bundle → analysis LLM (1 call).
 
-Fast Path 미감지 쿼리 중 NMS 관련 질의를 처리한다.
-- DB 3종 조회는 코드가 직접 처리 (파라미터 오매핑 없음)
-- LLM 1회 호출: 단순 해석 지시 ~50토큰 + 컴팩트 번들 ~250토큰
-- llama-server 직접 호출 (NAT ReAct 우회)
-- 실패·비NMS 쿼리 시 None → 호출자가 NAT fallback으로 fall-through
+Handles NMS queries not caught by Fast Path.
+- DB 3-query bundle fetched by code (no parameter hallucination)
+- 1 LLM call: short English system prompt + compact bundle + question
+- Calls analyze LLM directly (bypasses NAT ReAct)
+- Returns None on failure / non-NMS queries → caller falls through to NAT
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-from web_nat_chat.config import llm_base_url, llm_model_name, nat_chat_temperature
+from web_nat_chat.config import analyze_llm_base_url, analyze_llm_model_name, nat_chat_temperature
 
 logger = logging.getLogger(__name__)
 
@@ -30,18 +30,18 @@ _NMS_KEYWORDS = frozenset([
     "발생", "요약", "분석", "상황", "건수", "장애",
 ])
 
-# 해석 티어 시스템 프롬프트 (~50토큰)
+# Analysis LLM system prompt — English output only (system logs requirement)
 _SYSTEM_PROMPT = (
-    "당신은 NMS 알람 데이터 해석 보조입니다. "
-    "아래 DB 데이터를 참고해 사용자 질문에 한국어로 간결하게 답하세요. "
-    "긴급=레벨1, 높음=레벨2입니다. "
-    "데이터가 질문과 관련 없으면 '조회 범위 밖'이라고 안내하세요."
+    "You are an NMS alarm analysis assistant. "
+    "Use the DB data bundle to answer concisely in English only. "
+    "Level 1=Critical, Level 2=High. "
+    "If the question is unrelated to the data, reply: 'Out of scope'."
 )
 
-# 컴팩트 번들 상한 (DB 건수)
-_BUNDLE_HIST_LIMIT = 3      # 이력 최근 N건
-_BUNDLE_COUNT_LIMIT = 5     # 타입별 집계 상위 N타입
-_BUNDLE_UNREC_LIMIT = 5     # 미복구 알람 N건
+# 컴팩트 번들 상한 (DB 건수) — 프롬프트 토큰 최소화
+_BUNDLE_HIST_LIMIT = 2      # 이력 최근 N건
+_BUNDLE_COUNT_LIMIT = 3     # 타입별 집계 상위 N타입
+_BUNDLE_UNREC_LIMIT = 3     # 미복구 알람 N건
 
 
 def _is_nms_query(text: str) -> bool:
@@ -161,13 +161,13 @@ def _fetch_bundle_compact() -> tuple[str, int]:
 
 
 async def _llm_interpret(user_text: str, bundle: str) -> str:
-    """llama-server에 직접 POST (NAT ReAct 우회). 단순 해석 지시 + 번들 + 질문."""
-    base = llm_base_url()
-    model = llm_model_name()
+    """POST to analysis LLM directly (bypasses NAT ReAct). English response."""
+    base = analyze_llm_base_url()
+    model = analyze_llm_model_name()
     url = f"{base}/chat/completions"
     temp = nat_chat_temperature()
 
-    user_msg = f"{bundle}\n\n[질문] {user_text}"
+    user_msg = f"{bundle}\n\n[Question] {user_text}"
     payload = {
         "model": model,
         "messages": [
@@ -175,7 +175,7 @@ async def _llm_interpret(user_text: str, bundle: str) -> str:
             {"role": "user", "content": user_msg},
         ],
         "temperature": temp,
-        "max_tokens": 350,
+        "max_tokens": 250,
     }
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:

@@ -215,6 +215,31 @@ def llm_model_name() -> str:
     return os.environ.get("NAT_OPENAI_MODEL", "local-model").strip() or "local-model"
 
 
+# ── Hybrid LLM endpoints ──────────────────────────────────────────────────────
+
+def phi3_base_url() -> str:
+    """phi3 라우터 엔드포인트. PHI3_BASE_URL 미설정 시 analyze_llm_base_url() 과 동일."""
+    raw = os.environ.get("PHI3_BASE_URL", "").strip()
+    return raw.rstrip("/") if raw else analyze_llm_base_url()
+
+
+def phi3_model_name() -> str:
+    """phi3 모델 alias (llama-server -a 값). 기본 'phi3'."""
+    return os.environ.get("PHI3_MODEL", "phi3").strip() or "phi3"
+
+
+def analyze_llm_base_url() -> str:
+    """분석 LLM 엔드포인트 (English 응답). ANALYZE_LLM_BASE_URL 미설정 시 llm_base_url()."""
+    raw = os.environ.get("ANALYZE_LLM_BASE_URL", "").strip()
+    return raw.rstrip("/") if raw else llm_base_url()
+
+
+def analyze_llm_model_name() -> str:
+    """분석 LLM 모델 alias. ANALYZE_LLM_MODEL 미설정 시 llm_model_name()."""
+    raw = os.environ.get("ANALYZE_LLM_MODEL", "").strip()
+    return raw or llm_model_name()
+
+
 def web_chat_display_model() -> str | None:
     """채팅 UI 메타 줄에 쓸 모델 라벨.
 
