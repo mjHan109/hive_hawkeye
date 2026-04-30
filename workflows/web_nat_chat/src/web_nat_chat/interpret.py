@@ -21,6 +21,17 @@ from web_nat_chat.config import analyze_llm_base_url, analyze_llm_model_name, na
 
 logger = logging.getLogger(__name__)
 
+# EXAONE 서버가 parallel=1이므로 동시 LLM 요청이 500을 유발 — 직렬화
+_LLM_LOCK: asyncio.Lock | None = None
+
+
+def _get_llm_lock() -> asyncio.Lock:
+    global _LLM_LOCK
+    if _LLM_LOCK is None:
+        _LLM_LOCK = asyncio.Lock()
+    return _LLM_LOCK
+
+
 # ── NMS 쿼리 감지 키워드 ─────────────────────────────────────────────────────
 # Fast Path의 _HOURS_RE 패턴 미감지 + 이 키워드 포함 → 해석 티어로 진입
 # app.py의 _HISTORY_KEYWORDS/_COUNT_KEYWORDS(라우팅용)와 목적이 다름 (진입 감지용)
@@ -30,18 +41,21 @@ _NMS_KEYWORDS = frozenset([
     "발생", "요약", "분석", "상황", "건수", "장애",
 ])
 
-# Analysis LLM system prompt — English output only (system logs requirement)
+# Analysis LLM system prompt — English output only
 _SYSTEM_PROMPT = (
-    "You are an NMS alarm analysis assistant. "
-    "Use the DB data bundle to answer concisely in English only. "
+    "You are a network operations analyst. "
+    "Use the NMS alarm bundle below to answer in English only. "
     "Level 1=Critical, Level 2=High. "
-    "If the question is unrelated to the data, reply: 'Out of scope'."
+    "For root-cause questions, use the event name and description in [Active] section. "
+    "For recommended actions, use the [Remediation] section. "
+    "Be concise and actionable. "
+    "If unrelated to the provided data, reply: 'Out of scope'."
 )
 
 # 컴팩트 번들 상한 (DB 건수) — 프롬프트 토큰 최소화
 _BUNDLE_HIST_LIMIT = 2      # 이력 최근 N건
 _BUNDLE_COUNT_LIMIT = 3     # 타입별 집계 상위 N타입
-_BUNDLE_UNREC_LIMIT = 3     # 미복구 알람 N건
+_BUNDLE_CTX_LIMIT = 5       # 미복구 + 영문 이벤트코드 컨텍스트
 
 
 def _is_nms_query(text: str) -> bool:
@@ -81,10 +95,12 @@ def _compact_event_msg(msg: str | None) -> str:
 def _build_compact_bundle(
     rows_hist: list[dict],
     rows_cnt: list[dict],
-    rows_unrec: list[dict],
+    rows_ctx: list[dict],
     hours: int = 24,
 ) -> str:
-    """3종 DB 결과를 컴팩트 텍스트 번들로 조합한다."""
+    """3종 DB 결과를 컴팩트 텍스트 번들로 조합한다.
+    rows_ctx: EVENT_STATE + EVENT_CD_INFO + V_MCH_INFO JOIN 행 (영문 필드 포함).
+    """
     parts: list[str] = []
 
     # 이력
@@ -110,18 +126,29 @@ def _build_compact_bundle(
     else:
         parts.append("[타입집계] 없음")
 
-    # 미복구
-    if rows_unrec:
-        items = []
-        for r in rows_unrec:
-            eid = r.get("EVENT_ID", "?")
+    # 미복구 알람 + 영문 이벤트코드 컨텍스트
+    if rows_ctx:
+        alarm_items = []
+        seen_codes: dict[str, tuple[str, str]] = {}  # cd_id → (CD_NM_EN, UACT_MSG_EN)
+        for r in rows_ctx:
             lvl = r.get("EVENT_LEVEL", "?")
+            mch = r.get("MCH_NM") or r.get("MCH_IP") or r.get("MCH_ID", "?")
             ts = _fmt_ts_short(r.get("LAST_OCCUR_DT"))
-            msg = _compact_event_msg(r.get("EVENT_MSG"))
-            items.append(f"{eid} L{lvl} {ts} {msg}")
-        parts.append(f"[미복구 {len(rows_unrec)}건] " + " | ".join(items))
+            cd = str(r.get("EVENT_CD") or "?")
+            en_nm = str(r.get("CD_NM_EN") or _compact_event_msg(r.get("EVENT_MSG")))
+            alarm_items.append(f"L{lvl} {mch} {en_nm}({cd}) {ts}")
+            if cd not in seen_codes:
+                act = str(r.get("UACT_MSG_EN") or "").strip()
+                seen_codes[cd] = (en_nm, act)
+        parts.append(f"[Active {len(rows_ctx)}] " + " | ".join(alarm_items))
+        if seen_codes:
+            rem_parts = [
+                f"{cd} {nm}: {act[:80]}" if act else f"{cd} {nm}"
+                for cd, (nm, act) in seen_codes.items()
+            ]
+            parts.append("[Remediation] " + " | ".join(rem_parts))
     else:
-        parts.append("[미복구] 없음")
+        parts.append("[Active] none")
 
     return "\n".join(parts)
 
@@ -132,8 +159,8 @@ def _fetch_bundle_compact() -> tuple[str, int]:
     from nms_alarm_query.nms_db.session import run_query
     from nms_alarm_query.nms_db.sql_templates import (
         pick_count_by_type_sql,
+        pick_event_context_sql,
         pick_recent_critical_sql,
-        pick_unrecovered_sql,
     )
     from nms_alarm_query.register import compute_window_start_utc
 
@@ -150,13 +177,13 @@ def _fetch_bundle_compact() -> tuple[str, int]:
         pick_count_by_type_sql(),
         {"_event_levels": event_levels, "max_rows": _BUNDLE_COUNT_LIMIT},
     )
-    rows_unrec = run_query(
-        pick_unrecovered_sql(),
-        {"_event_levels": event_levels, "max_rows": _BUNDLE_UNREC_LIMIT, **scope},
+    rows_ctx = run_query(
+        pick_event_context_sql(),
+        {"_event_levels": event_levels, "max_rows": _BUNDLE_CTX_LIMIT, **scope},
     )
 
-    total_rows = len(rows_hist) + len(rows_cnt) + len(rows_unrec)
-    bundle = _build_compact_bundle(rows_hist, rows_cnt, rows_unrec, hours=24)
+    total_rows = len(rows_hist) + len(rows_cnt) + len(rows_ctx)
+    bundle = _build_compact_bundle(rows_hist, rows_cnt, rows_ctx, hours=24)
     return bundle, total_rows
 
 
@@ -178,10 +205,11 @@ async def _llm_interpret(user_text: str, bundle: str) -> str:
         "max_tokens": 250,
     }
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
-        resp = await client.post(url, json=payload)
-        resp.raise_for_status()
-        body = resp.json()
+    async with _get_llm_lock():
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
 
     usage = body.get("usage", {})
     logger.info(

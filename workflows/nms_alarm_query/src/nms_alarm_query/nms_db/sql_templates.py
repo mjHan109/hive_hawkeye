@@ -388,3 +388,69 @@ def pick_unrecovered_sql() -> str:
 def pick_count_by_type_sql() -> str:
     d = os.environ.get("NMS_SQL_DIALECT", "oracle").lower()
     return sql_count_by_equipment_type_mysql() if d == "mysql" else sql_count_by_equipment_type_oracle()
+
+
+def sql_event_context_mysql() -> str:
+    """미복구 알람 + 이벤트코드 영문 메타데이터 JOIN (해석 티어 분석 번들용)."""
+    es = _event_state()
+    mch_sch = os.environ.get("NMS_MCH_SCHEMA", "NMS_DB")
+    scope = mch_scope_where(alias="es")
+    return f"""
+SELECT
+  es.EVENT_ID,
+  es.MCH_IP,
+  vm.MCH_NM,
+  vm.MCH_TYPE_NM,
+  es.EVENT_CD,
+  es.EVENT_LEVEL,
+  es.LAST_OCCUR_DT,
+  es.EVENT_MSG,
+  ec.CD_NM_EN,
+  ec.CD_DESC_EN,
+  ec.UACT_MSG_EN,
+  et.TYPE_NM_EN
+FROM {es} es
+LEFT JOIN {mch_sch}.EVENT_CD_INFO ec ON es.EVENT_CD = ec.CD_ID
+LEFT JOIN {mch_sch}.EVENT_TYPE_INFO et ON ec.TYPE_ID = et.TYPE_ID
+LEFT JOIN {mch_sch}.V_MCH_INFO vm ON es.MCH_ID = vm.MCH_ID
+WHERE es.EVENT_LEVEL IN :_event_levels{scope}
+ORDER BY es.EVENT_LEVEL ASC, es.LAST_OCCUR_DT DESC
+LIMIT :max_rows
+"""
+
+
+def sql_event_context_oracle() -> str:
+    es = _event_state()
+    mch_sch = os.environ.get("NMS_MCH_SCHEMA", "NMS_DB")
+    scope = mch_scope_where(alias="es")
+    return f"""
+SELECT *
+FROM (
+  SELECT
+    es.EVENT_ID,
+    es.MCH_IP,
+    vm.MCH_NM,
+    vm.MCH_TYPE_NM,
+    es.EVENT_CD,
+    es.EVENT_LEVEL,
+    es.LAST_OCCUR_DT,
+    es.EVENT_MSG,
+    ec.CD_NM_EN,
+    ec.CD_DESC_EN,
+    ec.UACT_MSG_EN,
+    et.TYPE_NM_EN
+  FROM {es} es
+  LEFT JOIN {mch_sch}.EVENT_CD_INFO ec ON es.EVENT_CD = ec.CD_ID
+  LEFT JOIN {mch_sch}.EVENT_TYPE_INFO et ON ec.TYPE_ID = et.TYPE_ID
+  LEFT JOIN {mch_sch}.V_MCH_INFO vm ON es.MCH_ID = vm.MCH_ID
+  WHERE es.EVENT_LEVEL IN :_event_levels{scope}
+  ORDER BY es.EVENT_LEVEL ASC, es.LAST_OCCUR_DT DESC
+)
+WHERE ROWNUM <= :max_rows
+"""
+
+
+def pick_event_context_sql() -> str:
+    """미복구 알람 + 영문 이벤트코드 메타 JOIN SQL (dialect 자동 선택)."""
+    d = os.environ.get("NMS_SQL_DIALECT", "oracle").lower()
+    return sql_event_context_mysql() if d == "mysql" else sql_event_context_oracle()

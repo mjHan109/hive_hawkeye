@@ -54,9 +54,13 @@ async def _refresh_once() -> bool:
         return False
 
 
-async def run_cache_scheduler(ttl_seconds: int) -> None:
-    """백그라운드 루프: 시작 직후 1회 갱신 후 ttl_seconds마다 반복."""
-    logger.info("cache: 스케줄러 시작 (ttl=%ds)", ttl_seconds)
+async def run_cache_scheduler(ttl_seconds: int, startup_delay_s: int = 60) -> None:
+    """백그라운드 루프: startup_delay_s 후 1회 갱신, 이후 ttl_seconds마다 반복.
+
+    startup_delay_s: 서버 시작 직후 LLM이 바쁠 수 있으므로 첫 갱신 지연.
+    """
+    logger.info("cache: 스케줄러 시작 (ttl=%ds, startup_delay=%ds)", ttl_seconds, startup_delay_s)
+    await asyncio.sleep(startup_delay_s)
     await _refresh_once()
     while True:
         await asyncio.sleep(ttl_seconds)

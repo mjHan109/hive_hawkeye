@@ -48,7 +48,25 @@
       "Bash(python3 -c \" import json, sys data = json.load\\(sys.stdin\\) for r in data.get\\('results', []\\): pid = r.get\\('id'\\) title = '' props = r.get\\('properties', {}\\) for k, v in props.items\\(\\): if v.get\\('type'\\) == 'title': texts = v.get\\('title', []\\) title = ''.join\\(t.get\\('plain_text',''\\) for t in texts\\) print\\(f'ID: {pid} | Title: {title}'\\) for k, v in props.items\\(\\): if v.get\\('type'\\) in \\('date', 'created_time'\\): print\\(f' {k}: {v}'\\) \")",
       "Bash(python3 -c \" import json, sys data = json.load\\(sys.stdin\\) results = data.get\\('results', []\\) print\\(f'Total blocks: {len\\(results\\)}'\\) for i, b in enumerate\\(results\\): btype = b.get\\('type'\\) bid = b.get\\('id'\\) has_children = b.get\\('has_children', False\\) content = b.get\\(btype, {}\\) texts = content.get\\('rich_text', []\\) if isinstance\\(content, dict\\) else [] text_content = ''.join\\(t.get\\('plain_text',''\\) for t in texts\\) print\\(f'[{i}] {btype} \\(id:{bid}, has_children:{has_children}\\): {text_content[:80]}'\\) \")",
       "Bash(curl *)",
-      "Bash(python *)"
+      "Bash(python *)",
+      "Bash(/home/bigeye/mjhan/NeMo/hive_proj/llama.cpp/build/bin/llama-server -m /home/bigeye/models/phi/Phi-3.5-mini-instruct-Q4_K_M.gguf --host 0.0.0.0 --port 8084 -ngl 0 -t 4 -c 512 -a phi3 --cache-prompt)",
+      "Bash(echo \"phi3 PID=$!\")",
+      "Bash(pkill -f \"web-nat-chat\")",
+      "Bash(/home/bigeye/miniconda3/envs/py311/bin/web-nat-chat)",
+      "Bash(echo \"web-nat-chat PID=$!\")",
+      "Bash(timeout 300 bash *)",
+      "Bash(ip addr *)",
+      "Bash(sudo firewall-cmd *)",
+      "Bash(iptables -L INPUT -n)",
+      "Bash(python3 *)",
+      "Bash(.venv/bin/python -c ' *)",
+      "Bash(.venv/bin/python *)",
+      "Bash(git *)",
+      "Bash(echo \"PID=$!\")",
+      "Bash(kill 1438951)",
+      "Bash(kill -9 1438951)",
+      "Bash(/home/bigeye/mjhan/NeMo/hive_proj/llama.cpp/build/bin/llama-server -m /home/bigeye/models/exaone/EXAONE-3.5-2.4B-Instruct-Q4_K_M.gguf --host 0.0.0.0 --port 8081 -ngl 0 -t 12 -c 2048 -np 2 -a exaone-2.4b --cache-prompt)",
+      "Bash(echo \"EXAONE PID=$!\")"
     ]
   }
 }

@@ -98,15 +98,16 @@ def fetch_history_markdown(hours: int, event_levels: list[int], limit: int) -> s
     return build_summary_ko(rows, truncated=False, kind="event_hist", page=pagination)
 
 
-def fetch_unrecovered_markdown() -> str:
-    """미복구 긴급+높음 알람을 DB에서 직접 조회해 마크다운으로 반환한다."""
+def fetch_unrecovered_markdown(event_levels: list[int] | None = None) -> str:
+    """미복구 알람을 DB에서 직접 조회해 마크다운으로 반환한다."""
     from nms_alarm_query.nms_db.display import build_summary_ko
     from nms_alarm_query.nms_db.scope import mch_scope_params
     from nms_alarm_query.nms_db.session import run_query
     from nms_alarm_query.nms_db.sql_templates import pick_unrecovered_sql
 
+    levels = event_levels if event_levels else [1, 2]
     params: dict[str, Any] = {
-        "_event_levels": [1, 2],
+        "_event_levels": levels,
         "max_rows": 50,
         **mch_scope_params(),
     }
@@ -142,9 +143,16 @@ def try_fast_path(text: str) -> str | None:
 
     # 2. 미복구 현황 (해석 의도 없는 경우만)
     if _UNREC_RE.search(text) and not any(k in text for k in _INTERPRET_KEYWORDS):
-        logger.info("fast-path hit(unrec): query=%s", text[:60])
+        levels: list[int] = []
+        if _LEVEL_URGENT.search(text):
+            levels.append(1)
+        if _LEVEL_HIGH.search(text):
+            levels.append(2)
+        if not levels:
+            levels = [1, 2]
+        logger.info("fast-path hit(unrec): levels=%s query=%s", levels, text[:60])
         try:
-            return fetch_unrecovered_markdown()
+            return fetch_unrecovered_markdown(event_levels=levels)
         except Exception:
             logger.exception("fast-path unrec DB error — falling through")
             return None

@@ -17,26 +17,38 @@ from web_nat_chat.config import phi3_base_url, phi3_model_name
 
 logger = logging.getLogger(__name__)
 
-_ROUTER_SYSTEM = """You are a query router for an NMS (Network Management System) alarm monitoring system.
-The user query may be in Korean. Identify the intent and extract parameters.
+_ROUTER_SYSTEM = (
+    "NMS alarm query router. Output JSON only.\n"
+    "intents:\n"
+    "  history — alarm records over N hours (hours required)\n"
+    "  unrecovered — list of open/active alarms\n"
+    "  type_count — count alarms by type\n"
+    "  analysis — root-cause, why/what/explain event codes, summary, trends, evaluation\n"
+    "  unknown — unrelated to NMS alarms\n"
+    "levels: 1=critical(긴급) 2=high(높음) default[1,2]. hours default 24.\n"
+    'Format: {"intent":"...","hours":N,"levels":[...]}'
+)
 
-Available intents:
-  history      – user wants recent alarm history records
-  unrecovered  – user wants currently open / unrecovered alarms
-  type_count   – user wants alarm count grouped by equipment type
-  analysis     – user wants summary, root-cause analysis, or situation overview
-  unknown      – query is unrelated to NMS alarms
+_PHI3_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 
-Rules:
-- Alarm severity levels: 1=critical(긴급), 2=high(높음). Default [1,2] if unspecified.
-- Time window hours: integer. Default 24 if unspecified.
-- "history" requires a time window (hours). "unrecovered" and "type_count" do not.
-- If query contains analysis words (요약,분석,원인,어때,상황,평가,이유,설명) → analysis.
+# LLM 없이 키워드만으로 빠르게 intent 분류 (phi3 timeout/오류 시 fallback)
+_KW_ANALYSIS = frozenset(["요약", "분석", "원인", "어때", "상황", "평가", "이유", "설명", "추이", "트렌드"])
+_KW_UNREC = frozenset(["미복구", "복구 안", "아직", "현재 알람", "활성"])
+_KW_TYPE = frozenset(["타입별", "유형별", "종류별", "장비별", "타입 집계", "유형 집계"])
+_KW_HISTORY = frozenset(["이력", "최근", "지난", "발생 내역"])
 
-Respond ONLY with a single JSON object, no explanation:
-{"intent": "<intent>", "hours": <integer_or_null>, "levels": <array_or_null>}"""
 
-_PHI3_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
+def _keyword_fallback(text: str) -> dict:
+    """LLM 없이 keyword만으로 intent 분류 (빠른 경로)."""
+    if any(k in text for k in _KW_ANALYSIS):
+        return {"intent": "analysis", "hours": 24, "levels": [1, 2]}
+    if any(k in text for k in _KW_UNREC):
+        return {"intent": "unrecovered", "hours": None, "levels": [1, 2]}
+    if any(k in text for k in _KW_TYPE):
+        return {"intent": "type_count", "hours": 24, "levels": [1, 2]}
+    if any(k in text for k in _KW_HISTORY):
+        return {"intent": "history", "hours": 24, "levels": [1, 2]}
+    return {"intent": "unknown", "hours": None, "levels": [1, 2]}
 
 
 async def phi3_route(text: str) -> dict | None:
@@ -56,10 +68,8 @@ async def phi3_route(text: str) -> dict | None:
             {"role": "user", "content": text},
         ],
         "temperature": 0,
-        "max_tokens": 80,
+        "max_tokens": 60,
     }
-    # json_object mode if server supports it (llama.cpp does via grammar)
-    payload["response_format"] = {"type": "json_object"}
 
     try:
         async with httpx.AsyncClient(timeout=_PHI3_TIMEOUT) as client:
@@ -70,8 +80,9 @@ async def phi3_route(text: str) -> dict | None:
         raw = body["choices"][0]["message"]["content"].strip()
         result = json.loads(raw)
     except Exception:
-        logger.warning("phi3-route: call/parse failed — falling back to regex", exc_info=True)
-        return None
+        fb = _keyword_fallback(text)
+        logger.warning("phi3-route: call/parse failed — keyword fallback: %s", fb, exc_info=True)
+        return fb
 
     intent = str(result.get("intent", "unknown")).lower()
     if intent not in ("history", "unrecovered", "type_count", "analysis", "unknown"):

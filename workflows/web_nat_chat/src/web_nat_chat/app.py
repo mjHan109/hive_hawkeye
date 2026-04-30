@@ -250,6 +250,17 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         logger.info("fast-path ok: elapsed_ms=%s", fp_ms)
         return web.json_response({"reply": fp_reply, "meta": {"elapsed_ms": fp_ms, "model": "fast-path"}})
 
+    # ── Summary Cache: 사전 연산된 English 요약 (캐시 히트 시 phi3 라우터 생략) ─
+    if _is_cacheable_summary(last_user_text):
+        cached = get_cached_summary()
+        if cached is not None:
+            result, age_s = cached
+            age_label = f"{age_s // 60}분" if age_s >= 60 else f"{age_s}초"
+            reply = f"_(캐시: {age_label} 전 기준, 최근 24시간)_\n\n{result}"
+            logger.info("cache hit: age_s=%s query=%s", age_s, last_user_text[:60])
+            return web.json_response({"reply": reply, "meta": {"elapsed_ms": 0, "model": "interpret-cached", "cache_age_s": age_s}})
+        logger.info("cache cold — falling through to phi3 router: query=%s", last_user_text[:60])
+
     # ── phi3 Router: intent classification → targeted DB fetch (no LLM for data) ──
     phi3_t0 = time.perf_counter()
     phi3_result = await phi3_route(last_user_text)
@@ -273,10 +284,10 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
                 logger.exception("phi3-router history DB error — continuing")
 
         elif phi3_intent == "unrecovered":
-            logger.info("phi3-router→unrecovered: elapsed_ms=%s", phi3_ms)
+            logger.info("phi3-router→unrecovered: levels=%s elapsed_ms=%s", phi3_levels, phi3_ms)
             try:
                 loop = __import__("asyncio").get_event_loop()
-                md = await loop.run_in_executor(None, fetch_unrecovered_markdown)
+                md = await loop.run_in_executor(None, lambda: fetch_unrecovered_markdown(phi3_levels))
                 return web.json_response({"reply": md, "meta": {"elapsed_ms": phi3_ms, "model": "phi3+db"}})
             except Exception:
                 logger.exception("phi3-router unrecovered DB error — continuing")
@@ -305,17 +316,6 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
             # skip interpret tier entirely, go straight to NAT
             url = _route_nat_url(last_user_text)
             # handled by the NAT block below — just fall through
-
-    # ── Summary Cache: 사전 연산된 요약 반환 (캐시 히트 시 즉시) ──────────────
-    if _is_cacheable_summary(last_user_text):
-        cached = get_cached_summary()
-        if cached is not None:
-            result, age_s = cached
-            age_label = f"{age_s // 60}분" if age_s >= 60 else f"{age_s}초"
-            reply = f"_(캐시: {age_label} 전 기준, 최근 24시간)_\n\n{result}"
-            logger.info("cache hit: age_s=%s query=%s", age_s, last_user_text[:60])
-            return web.json_response({"reply": reply, "meta": {"elapsed_ms": 0, "model": "interpret-cached", "cache_age_s": age_s}})
-        logger.info("cache cold — falling through to live interpret: query=%s", last_user_text[:60])
 
     # ── Interpretation Tier: 캐시 미준비 또는 비요약 NMS 질의 → live LLM ────
     it_t0 = time.perf_counter()
