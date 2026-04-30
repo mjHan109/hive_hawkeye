@@ -37,17 +37,23 @@ from web_nat_chat.phi3_router import phi3_route
 _COUNT_KEYWORDS = ["집계", "타입별", "장비별", "몇 건씩", "분류", "유형별", "종류별", "건수"]
 _HISTORY_KEYWORDS = ["이력", "지난", "최근", "시간 이내", "기간", "시간대", "발생 시간"]
 
-# 캐시 서비스 대상: NMS 관련 + 요약/분석 의도 + 특정 장비 지정 없음
+# 캐시 서비스 대상: NMS 관련 + 요약/분석 의도 + 특정 장비 지정 없음 + 24h 범위만
 _NMS_CONTEXT_KEYWORDS = frozenset(["알람", "이력", "장애", "이벤트", "미복구", "집계", "현황", "포트"])
 _SUMMARY_INTENT_KEYWORDS = frozenset(["요약", "상황", "분석", "어때", "어떤가", "평가"])
 _MCH_SPECIFIC_RE = __import__("re").compile(r"장비\s*\d+|\d+번\s*장비")
+# 24h를 초과하는 시간 범위 표현 — 캐시 bypass (2일, 3일, 이틀, 48시간 이상 등)
+_NON_24H_RE = __import__("re").compile(
+    r"[2-9]\s*일|[1-9][0-9]+\s*일|이틀|사흘|나흘|닷새|[3-9]\d\s*시간|[1-9]\d{2}\s*시간|[2-9]\s*weeks?|[2-9]\s*days?"
+)
 
 
 def _is_cacheable_summary(text: str) -> bool:
-    """캐시 결과를 서빙할 수 있는 요약성 NMS 질의인지 판단.
-    특정 장비 지정이 있으면 False (범용 요약으로 대응 불가).
+    """24h 범용 요약 캐시를 서빙할 수 있는 질의인지 판단.
+    특정 장비 지정 또는 24h 초과 시간 범위 지정이 있으면 False.
     """
     if _MCH_SPECIFIC_RE.search(text):
+        return False
+    if _NON_24H_RE.search(text):
         return False
     has_nms = any(k in text for k in _NMS_CONTEXT_KEYWORDS)
     has_summary = any(k in text for k in _SUMMARY_INTENT_KEYWORDS)

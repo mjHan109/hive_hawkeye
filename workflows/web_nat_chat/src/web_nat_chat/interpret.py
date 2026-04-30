@@ -41,15 +41,14 @@ _NMS_KEYWORDS = frozenset([
     "발생", "요약", "분석", "상황", "건수", "장애",
 ])
 
-# Analysis LLM system prompt — English output only
 _SYSTEM_PROMPT = (
-    "You are a network operations analyst. "
-    "Use the NMS alarm bundle below to answer in English only. "
-    "Level 1=Critical, Level 2=High. "
-    "For root-cause questions, use the event name and description in [Active] section. "
-    "For recommended actions, use the [Remediation] section. "
-    "Be concise and actionable. "
-    "If unrelated to the provided data, reply: 'Out of scope'."
+    "당신은 네트워크 운영 분석가입니다. "
+    "아래 NMS 알람 번들 데이터를 바탕으로 한국어로 답변하세요. "
+    "레벨 1=긴급, 레벨 2=높음. "
+    "원인 질문은 [Active] 섹션의 이벤트명·설명을 활용하세요. "
+    "조치 권고는 [Remediation] 섹션을 활용하세요. "
+    "간결하고 실행 가능한 답변을 작성하세요. "
+    "데이터와 무관한 질문에는 '조회 범위 밖'이라고 답하세요."
 )
 
 # 컴팩트 번들 상한 (DB 건수) — 프롬프트 토큰 최소화

@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 # 캐시 내용: {"result": str, "ts": float}
 _cache: dict[str, object] = {}
 
-# Fixed query sent to analysis LLM during precompute (24h English summary)
-_PRECOMPUTE_QUERY = "Summarize the NMS alarm status for the last 24 hours in English."
+# 캐시 사전 연산용 쿼리 — 24시간 한국어 요약
+_PRECOMPUTE_QUERY = "지난 24시간 NMS 알람 현황을 요약해줘."
 
 
 def get_cached_summary() -> tuple[str, int] | None:
