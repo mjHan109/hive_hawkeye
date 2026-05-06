@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "F-1",
+    "type": "long_unrecovered",
+    "description": "장기 미복구 72시간 초과 (지사 라우터)",
+    "query": "미복구 알람 현황 어때?",
+    "bundle": "[이력24h 0건] (해당 없음)\n[타입집계] RTR_00=1\n[Active 1] L2 BRANCH_RTR_GWANGJU(10.100.1.1) Device Down(0101) 04-27 10:00\n[Remediation] 0101 Device Down: 현장 방문 또는 백업라인 가동",
+    "response": "미복구 알람 현황은 다음과 같습니다:\n\n- **장치**: L2 BRANCH_RTR_GWANGJU\n- **IP 주소**: 10.100.1.1\n- **이벤트 코드**: Device Down (0101)\n- **상태**: 현재 Critical 레벨로 보고되어 있으며, 아직 해결되지 않은 상태입니다.\n\n**재정립 필요**: 현장 방문 또는 백업 라인을 통해 즉시 문제를 해결해야 합니다.",
+    "elapsed_ms": 123438,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "현장"
+      ],
+      "pass": true
+    }
+  }
+]

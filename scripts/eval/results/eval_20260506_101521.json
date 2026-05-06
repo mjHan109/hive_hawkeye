@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "C-2",
+    "type": "utilization_exceed",
+    "description": "디스크 이용률 급상승 (30분 내 26%↑, 긴급, 미복구)",
+    "query": "서버 상태 어때?",
+    "bundle": "[이력24h 1건] L1 LOG_SRV_02 04-30 16:44 디스크 이용률 초과(97%)\n[타입집계] SVR_00=1\n[Active 1] L1 LOG_SRV_02(10.0.4.22) Disk Utilization High(0301) 16:44\n[Remediation] 0301 Disk Utilization High: 디스크 공간 확보 필요",
+    "response": "서버 상태는 **긴급**입니다. 현재 **L1 LOG_SRV_02** 장비(IP: 10.0.4.22)에서 디스크 이용률이 97%로 초과되어 있어 즉시 디스크 공간 확보가 필요합니다. 이 문제는 24시간 이내에 발생한 미복구 상태로 보고되었습니다.",
+    "elapsed_ms": 72600,
+    "score": {
+      "must_contain_hits": 3,
+      "must_contain_total": 3,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "즉시"
+      ],
+      "pass": true
+    }
+  }
+]

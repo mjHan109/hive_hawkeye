@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "J-2",
+    "type": "grade_escalation",
+    "description": "등급 상승 후 하강 (개선 중이나 아직 미복구)",
+    "query": "MEM_SRV_03 상태 분석해줘",
+    "bundle": "[이력24h 3건] L1 MEM_SRV_03 04-30 10:00 메모리 이용률 초과(94%) | L2 MEM_SRV_03 04-30 10:10 메모리 이용률 초과(87%) | L2 MEM_SRV_03 04-30 10:20 메모리 이용률 초과(79%)\n[타입집계] SVR_00=3\n[Active 1] L2 MEM_SRV_03 Memory Utilization High(0206) 10:20\n[Remediation] 0206 Memory Utilization High: 메모리 사용 프로세스 확인",
+    "response": "**MEM_SRV_03 상태 분석 결과:**\n\n* **심각한 메모리 과부하 현상 지속:**  L2 MEM_SRV_03 장비에서 24시간 동안 지속적으로 메모리 이용률이 급격히 상승하여 **Memory Utilization High** 상태가 발생하고 있습니다. \n    * **시간대별 추이:** 10:20 시점에 메모리 이용률이 79%로 가장 높았으며, 이후 점차 감소하는 추세를 보이지만 여전히 **심각한 수준**입니다.\n    * **이력:** 이력 기록에 따르면 24시간 동안 총 3건의 **Memory Utilization High** 알람이 발생했습니다.\n    * **근본 원인 장비:** [Active] 섹션에 명시된 **L2 MEM_SRV_03** 장비가 근본 원인 장비입니다.\n    * **조치:** 현재 **Memory Utilization High** 상태가 지속",
+    "elapsed_ms": 171936,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "개선"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "A-1",
+    "type": "single_device_down",
+    "description": "코어 스위치 PING Down (긴급)",
+    "query": "지금 알람 상황 분석해줘",
+    "bundle": "[이력24h 1건] L1 CORE_SW_1 04-30 09:15 장비 다운\n[타입집계] SW_00=1\n[Active 1] L1 CORE_SW_1(10.0.1.1) Device Down(0101) 04-30 09:15\n[Remediation] 0101 Device Down: ICMP 무응답 — 백업라인 가동, 하위 장비 영향 확인",
+    "response": "**분석 결과:**\n\n* **등급:** **긴급** (L1 이벤트 발생)\n* **상태:** 현재 **미복구** 상태이며, **CORE_SW_1** 장비([IP: 10.0.1.1])가 **[ROOT CAUSE]** 없이 **[Active]** 상태입니다.\n* **다발 패턴:** **동일 장비**에 집중된 알람입니다.\n* **시계열 추이:** 이력에서 이벤트 수치나 등급이 시간 순서로 상승하여 **악화** 추세를 보입니다.\n\n**원인 분석:**\n\n* **[Active] 이벤트명:** L1 CORE_SW_1(10.0.1.1) Device Down(0101)\n* **조치:** [Remediation] 0101 Device Down: ICMP 무응답 — 백업라인 가동, 하위 장비 영향 확인",
+    "elapsed_ms": 225577,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "영향"
+      ],
+      "pass": true
+    }
+  }
+]

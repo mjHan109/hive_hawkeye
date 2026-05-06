@@ -1,0 +1,24 @@
+[
+  {
+    "scenario_id": "E-2",
+    "type": "complex_fault",
+    "description": "NMS 서버 디스크 증가 → SNMP 수집 실패 연쇄 (모니터링 공백)",
+    "query": "장비 58대가 다운됐어?",
+    "bundle": "[이력24h 60건] L2 NMS_SRV_01 04-30 08:50 디스크 이용률 초과(88%) | L2 NMS_SRV_01 04-30 09:05 SNMP Agent Down | ... (장비 58대 수집 실패) | L1 NMS_SRV_01 04-30 09:30 디스크 이용률 초과(96%)\n[타입집계] SVR_00=60\n[Active 2] L1 NMS_SRV_01(10.0.4.1) Disk Utilization High(0301) 09:30 | L2 NMS_SRV_01 SNMP Agent Down(0111) 09:05\n[Remediation] 0301 Disk Utilization High: 즉시 공간 확보 | 0111 SNMP Agent Down: SNMP 서비스 재시작",
+    "response": "**답변:**\n\n장비 58대가 **다운**된 것이 아니라, **다운로드 실패**가 발생했습니다. NMS 알람 번들 데이터에 따르면, **장비 58대의 수집이 실패**했다고 명시되어 있습니다. 따라서, 해당 장비들의 실시간 상태 확인이 불가능한 상황입니다.",
+    "elapsed_ms": 29627,
+    "score": {
+      "must_contain_hits": 0,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "NMS_SRV_01",
+        "디스크"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  }
+]

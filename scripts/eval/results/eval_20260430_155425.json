@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "D-1",
+    "type": "url_failure",
+    "description": "웹 서비스 URL 응답 없음 (PING 정상 — 앱 레이어 문제)",
+    "query": "URL 장애 원인이 뭐야?",
+    "bundle": "[이력24h 1건] L2 portal.finance-internal 04-30 13:11 URL 연결 실패\n[타입집계] URL_00=1\n[Active 1] L2 portal.finance-internal(10.0.6.21) URL connection failed(1003) 13:11\n[Remediation] 1003 URL connection failed: 서비스 및 애플리케이션 확인",
+    "response": "**원인:**  L2 portal.finance-internal 장치의 IP 주소 **10.0.6.21** 에서 발생한 **URL connection failed (1003)** 이벤트는 일반적으로 다음과 같은 이유로 발생할 수 있습니다.\n\n* **네트워크 연결 문제:**  DNS 설정 오류, 라우팅 문제, 방화벽 차단 등 네트워크 연결 자체에 문제가 있을 수 있습니다.\n* **서버 문제:**  finance-internal 서버가 다운되었거나 응답하지 않을 수 있습니다. 서버 로그 확인이 필요합니다.\n* **애플리케이션 오류:**  웹 애플리케이션 자체에 오류가 발생하여 URL 접근이 실패할 수 있습니다. 애플리케이션 로그 분석이 필요합니다.",
+    "elapsed_ms": 96091,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "애플리케이션"
+      ],
+      "pass": true
+    }
+  }
+]

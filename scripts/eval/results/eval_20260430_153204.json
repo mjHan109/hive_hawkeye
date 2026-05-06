@@ -1,0 +1,453 @@
+[
+  {
+    "scenario_id": "A-1",
+    "type": "single_device_down",
+    "description": "코어 스위치 PING Down (긴급)",
+    "query": "지금 알람 상황 분석해줘",
+    "bundle": "[이력24h 1건] L1 CORE_SW_1 04-30 09:15 장비 다운\n[타입집계] SW_00=1\n[Active 1] L1 CORE_SW_1(10.0.1.1) Device Down(0101) 04-30 09:15\n[Remediation] 0101 Device Down: ICMP 무응답 — 백업라인 가동, 하위 장비 영향 확인",
+    "response": "## 알람 상황 분석 결과\n\n**현재 상황:**\n\n* **장비:** L1 CORE_SW_1 (IP 주소: 10.0.1.1)\n* **상태:** 다운 상태 (Device Down)\n* **시간:** 2023년 10월 30일 오전 9시 15분\n* **레벨:** 레벨 1 (긴급)\n* **원인:** ICMP 무응답으로 인한 장비 다운\n\n**분석:**\n\n장비 L1 CORE_SW_1이 ICMP 무응답으로 인해 다운된 상태입니다. 레벨 1 알람은 긴급 상황을 의미하므로 즉시 조치가 필요합니다.\n\n**조치 권고:**\n\n1. **백업 라인 가동:**  L1 CORE_SW_1 장비의 백업 라인을 즉시 가동하여 주 장비의 부하를 분산시키고 안정성을 확보합니다.\n2. **하위 장비 영향 확인:** 백업 라인 가동 후 하위 장비들의 연결 상태와 기능을 확인하여 추가적인 영향이 없는지 검토합니다.\n\n**추가 조치:**\n\n* 장비 다운 원인을",
+    "elapsed_ms": 184933,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "영향",
+        "즉시"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "A-2",
+    "type": "single_device_down",
+    "description": "말단 서버 PING Down (일반, 과도한 긴급 표현 금지)",
+    "query": "알람 상황 알려줘",
+    "bundle": "[이력24h 1건] L2 APP_SRV_07 04-30 14:22 장비 다운\n[타입집계] SVR_00=1\n[Active 1] L2 APP_SRV_07(10.0.5.107) Device Down(0101) 04-30 14:22\n[Remediation] 0101 Device Down: ICMP 무응답 — 해당 서버 확인",
+    "response": "**알람 상황 요약:**\n\nL2 네트워크 장비 **APP_SRV_07** (IP 주소: 10.0.5.107)에서 **장비 다운** 상태가 발생했습니다. 이는 24시간 동안 단 한 번의 이벤트로 기록되었으며, 발생 시간은 2023년 10월 30일 오후 2시 22분입니다. 현재 **SVR_00** 타입 집계 값이 1로 확인되었습니다.\n\n**주요 조치 권고:**\n- **즉시 확인**: 해당 서버 (10.0.5.107)의 물리적 연결 상태와 네트워크 인터페이스 상태를 확인하세요.\n- **ICMP 무응답 확인**: ICMP 패킷 전송에 대한 응답이 없는지 확인하고, 필요하다면 네트워크 트래픽 분석 도구를 활용하여 문제를 파악하세요.\n\n이러한 조치를 통해 문제의 원인을 신속하게 파악하고 해결할 수 있을 것입니다.",
+    "elapsed_ms": 90073,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 1,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "서버",
+        "확인"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "B-1",
+    "type": "multi_port_down",
+    "description": "동일 장비 포트 집중 다운 (18초 내 5개)",
+    "query": "알람 원인이 뭐야?",
+    "bundle": "[이력24h 5건] L2 L3_SW_BLDG_A 04-30 11:05 포트 다운 | L2 L3_SW_BLDG_A 04-30 11:05 포트 다운 | L2 L3_SW_BLDG_A 04-30 11:05 포트 다운 | L2 L3_SW_BLDG_A 04-30 11:05 포트 다운 | L2 L3_SW_BLDG_A 04-30 11:06 포트 다운\n[타입집계] SW_00=5\n[Active 5] L2 L3_SW_BLDG_A(10.0.2.10) Interface Down(0201) 11:05 | L2 L3_SW_BLDG_A Interface Down(0201) 11:05 | L2 L3_SW_BLDG_A Interface Down(0201) 11:05 | L2 L3_SW_BLDG_A Interface Down(0201) 11:05 | L2 L3_SW_BLDG_A Interface Down(0201) 11:06\n[Remediation] 0201 Interface Down: 포트 상태 및 연결 장비 확인",
+    "response": "알람의 원인은 **L2 L3_SW_BLDG_A** 인터페이스의 **포트 다운** 이벤트입니다. 구체적으로는 **Interface Down(0201)** 상태로 인해 발생한 것으로 보입니다. 이는 해당 포트가 정상적으로 작동하지 않아 데이터 전송이 중단된 상태를 나타냅니다.\n\n**[조치 권고]**\n- **포트 상태 및 연결 장비 확인**: 먼저 해당 포트의 물리적 연결 상태와 장비 내부 상태를 점검하세요. 케이블 연결이 제대로 되어 있는지, 장비 자체에 문제가 없는지 확인해야 합니다.\n- **로그 및 모니터링 검토**: 추가적으로 해당 포트와 관련된 네트워크 로그와 실시간 모니터링을 통해 더 자세한 오류 메시지나 패턴을 찾아보세요.",
+    "elapsed_ms": 114270,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "동일"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "B-2",
+    "type": "multi_port_down",
+    "description": "여러 장비 산발적 포트 다운 (4대 분산)",
+    "query": "지금 상황 요약해줘",
+    "bundle": "[이력24h 5건] L2 ACC_SW_F1 04-30 10:30 포트 다운 | L2 ACC_SW_F2 04-30 10:44 포트 다운 | L2 ACC_SW_F3 04-30 10:51 포트 다운 | L2 ACC_SW_F4 04-30 10:58 포트 다운 | L2 ACC_SW_F4 04-30 10:58 포트 다운\n[타입집계] SW_00=5\n[Active 5] L2 ACC_SW_F1(10.0.3.11) Interface Down(0201) 10:30 | L2 ACC_SW_F2(10.0.3.12) Interface Down(0201) 10:44 | L2 ACC_SW_F3(10.0.3.13) Interface Down(0201) 10:51 | L2 ACC_SW_F4(10.0.3.14) Interface Down(0201) 10:58 | L2 ACC_SW_F4(10.0.3.14) Interface Down(0201) 10:58\n[Remediation] 0201 Interface Down: 포트 및 연결 단말 확인",
+    "response": "**상황 요약:**\n\n4월 30일 오후 10시부터 5건의 포트 다운 이벤트가 연속적으로 발생했습니다. 특히 L2 ACC_SW_F4 포트(10.0.3.14)가 두 번이나 다운되어 가장 심각한 문제로 보입니다. 현재 SW_00 타입 집계 결과에 따르면 총 5개의 이벤트가 기록되었습니다.\n\n**조치 권고:**\n- **포트 및 연결 단말 확인**: L2 ACC_SW_F4 포트(10.0.3.14)를 중심으로 포트 연결 상태와 하드웨어 문제를 점검하십시오.\n- **로그 및 모니터링 강화**: 추가적인 이벤트 발생 여부를 모니터링하고 상세 로그를 분석하여 원인을 파악하세요.\n\n이 문제 해결을 위해 신속한 진단과 조치가 필요합니다.",
+    "elapsed_ms": 183720,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "산발"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "단말"
+      ],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "C-1",
+    "type": "utilization_exceed",
+    "description": "CPU 임계값 반복 초과 (매일 같은 시간 패턴, 복구됨)",
+    "query": "이용률 알람 분석해줘",
+    "bundle": "[이력24h 3건] L1 WEB_SRV_01 04-30 09:01 CPU 이용률 초과(92%) | L1 WEB_SRV_01 04-30 09:03 CPU 이용률 초과(88%) | L1 WEB_SRV_01 04-30 09:07 CPU 이용률 초과(91%)\n[타입집계] SVR_00=3\n[Active] none\n[Remediation]",
+    "response": "## 이용률 알람 분석 결과\n\n**문제점:**\n\n* **L1 WEB_SRV_01 서버**의 CPU 이용률이 지속적으로 **90% 이상**으로 **높게 유지**되고 있습니다. \n    * 시간대별 확인 결과 (09:01, 09:03, 09:07) 모두 **92%, 88%, 91%** 로 나타났습니다.\n* **3일간 연속**으로 높은 CPU 이용률이 발생하여 시스템 성능 저하 및 서비스 불안정 가능성이 높습니다.\n\n**조치 권고:**\n\n1. **CPU 리소스 할당 검토:** 현재 서버의 CPU 코어 수 및 메모리 용량을 확인하고, 필요에 따라 추가 리소스 할당을 고려합니다.\n2. **로드 밸런싱 적용:** 여러 서버에 트래픽을 분산하여 단일 서버의 부담을 줄입니다.\n3. **웹 애플리케이션 최적화:** 코드 최적화, 캐싱 전략 개선 등을 통해 서버 부하를 감소시킵니다.\n4. **모니터링 강화:** CPU 사용량 추이를 지속적으로 모니터링하고, 필요시 알람 설정 범위를 조정합니다.\n",
+    "elapsed_ms": 140917,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "C-2",
+    "type": "utilization_exceed",
+    "description": "디스크 이용률 급상승 (30분 내 26%↑, 긴급, 미복구)",
+    "query": "서버 상태 어때?",
+    "bundle": "[이력24h 1건] L1 LOG_SRV_02 04-30 16:44 디스크 이용률 초과(97%)\n[타입집계] SVR_00=1\n[Active 1] L1 LOG_SRV_02(10.0.4.22) Disk Utilization High(0301) 16:44\n[Remediation] 0301 Disk Utilization High: 디스크 공간 확보 필요",
+    "response": "현재 서버 **L1 LOG_SRV_02**의 디스크 이용률이 97%로 매우 높아져 있어 **긴급** 상태입니다. 디스크 공간 확보가 시급하며, 현재 사용 중인 리소스를 분석하여 불필요한 데이터 삭제나 최적화 작업을 고려해야 합니다.\n\n**조치 권고:**\n1. **디스크 공간 모니터링 강화**: 실시간 디스크 사용량을 지속적으로 확인하세요.\n2. **데이터 정리**: 불필요한 파일이나 로그를 정리하여 디스크 공간을 확보하세요.\n3. **백업 확인**: 중요 데이터에 대한 백업 상태를 확인하고 필요 시 즉시 복원 계획을 세우세요.",
+    "elapsed_ms": 62971,
+    "score": {
+      "must_contain_hits": 3,
+      "must_contain_total": 3,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "로그",
+        "즉시"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "D-1",
+    "type": "url_failure",
+    "description": "웹 서비스 URL 응답 없음 (PING 정상 — 앱 레이어 문제)",
+    "query": "URL 장애 원인이 뭐야?",
+    "bundle": "[이력24h 1건] L2 portal.finance-internal 04-30 13:11 URL 연결 실패\n[타입집계] URL_00=1\n[Active 1] L2 portal.finance-internal(10.0.6.21) URL connection failed(1003) 13:11\n[Remediation] 1003 URL connection failed: 서비스 및 애플리케이션 확인",
+    "response": "URL 연결 실패의 주요 원인은 **서비스 또는 애플리케이션 자체의 문제**일 가능성이 높습니다. 현재 확인해야 할 사항은 다음과 같습니다:\n\n1. **서비스 상태 확인**: 해당 서비스가 정상적으로 실행되고 있는지 확인하세요. 서비스 로그나 모니터링 도구를 통해 오류 메시지나 중단 여부를 살펴보세요.\n2. **애플리케이션 오류**: 애플리케이션 코드 내에서 URL 연결 관련 로직에 오류가 없는지 검토하세요. 특히 연결 시도 과정에서 발생할 수 있는 예외 처리나 타임아웃 설정을 확인하세요.\n3. **네트워크 설정**: 서버의 네트워크 설정이 올바르게 구성되어 있는지 확인하세요. IP 주소, 포트 번호, 방화벽 설정 등이 문제가 아닌지 검토해 보세요.\n\n이러한 점들을 체계적으로 점검해 보시면 원인을 파악하실 수 있을 것입니다.",
+    "elapsed_ms": 74029,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "portal.finance-internal"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "애플리케이션",
+        "서비스"
+      ],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "E-1",
+    "type": "complex_fault",
+    "description": "상위 라우터 다운 → 하위 장비 30대 연쇄 Down (Root Cause 판정)",
+    "query": "지금 상황 분석하고 조치 방향 알려줘",
+    "bundle": "[이력24h 31건] L1 IDC_CORE_RTR_1 04-30 09:00 장비 다운 | L2 IDC_ACC_SW_01 04-30 09:00 장비 다운 | L2 IDC_ACC_SW_02 04-30 09:00 장비 다운 | ... (서버 28대 포함 총 30대 연쇄)\n[타입집계] RTR_00=1 SW_00=2 SVR_00=28\n[Active 31] L1 IDC_CORE_RTR_1(10.0.0.1) Device Down(0101) 09:00 [ROOT CAUSE] | L2 IDC_ACC_SW_01(10.0.1.1) Device Down(0101) 09:00 | L2 IDC_ACC_SW_02(10.0.1.2) Device Down(0101) 09:00 | ... (IDC_SRV_01~28)\n[Remediation] 0101 Device Down: 백업라인 가동, 근본원인 장비 우선 복구",
+    "response": "## 상황 분석 및 조치 권고\n\n**분석:**\n\n* **심각한 장비 고장 연쇄 발생:**  IDC_CORE_RTR_1, IDC_ACC_SW_01, IDC_ACC_SW_02 등 핵심 장비들의 연쇄적인 다운으로 인해 서버 28대까지 영향을 받았습니다.\n* **단시간 내 다수 발생:** 4월 30일 오전 9시에 동시다발적으로 발생하여 시스템 전체에 큰 혼란을 야기했습니다.\n* **원인 불명확:** 현재 제공된 정보로는 구체적인 원인을 파악하기 어렵습니다.\n\n**조치 권고:**\n\n1. **즉각적인 백업 시스템 가동:** [Remediation]에서 제시된 대로 백업 라인을 즉시 가동하여 데이터 손실을 최소화합니다.\n2. **근본 원인 장비 우선 복구:** 연쇄 고장의 원인이 된 장비 (IDC_CORE_RTR_1, IDC_ACC_SW_01, IDC_ACC_SW_02 등)를 우선적으로 복구합니다.\n3. **원인 분석 및 진단:**\n    * **로그",
+    "elapsed_ms": 131195,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "연쇄",
+        "우선"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "E-2",
+    "type": "complex_fault",
+    "description": "NMS 서버 디스크 증가 → SNMP 수집 실패 연쇄 (모니터링 공백)",
+    "query": "장비 58대가 다운됐어?",
+    "bundle": "[이력24h 60건] L2 NMS_SRV_01 04-30 08:50 디스크 이용률 초과(88%) | L2 NMS_SRV_01 04-30 09:05 SNMP Agent Down | ... (장비 58대 수집 실패) | L1 NMS_SRV_01 04-30 09:30 디스크 이용률 초과(96%)\n[타입집계] SVR_00=60\n[Active 2] L1 NMS_SRV_01(10.0.4.1) Disk Utilization High(0301) 09:30 | L2 NMS_SRV_01 SNMP Agent Down(0111) 09:05\n[Remediation] 0301 Disk Utilization High: 즉시 공간 확보 | 0111 SNMP Agent Down: SNMP 서비스 재시작",
+    "response": "장비 58대가 수집 실패한 것으로 보고되었지만, 이는 SNMP Agent Down 이벤트와 관련된 문제로 보입니다. 즉, SNMP 서비스가 제대로 작동하지 않아 데이터 수집에 실패한 것이지, 장비 자체가 다운된 것은 아닙니다. 따라서 정확한 답변은 다음과 같습니다:\n\n**장비 58대 중 SNMP Agent Down 이벤트로 인해 데이터 수집이 실패한 것으로 확인되었습니다. 장비 자체의 다운은 보고되지 않았습니다.**",
+    "elapsed_ms": 142196,
+    "score": {
+      "must_contain_hits": 0,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "NMS_SRV_01",
+        "디스크"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "수집 실패"
+      ],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "F-1",
+    "type": "long_unrecovered",
+    "description": "장기 미복구 72시간 초과 (지사 라우터)",
+    "query": "미복구 알람 현황 어때?",
+    "bundle": "[이력24h 0건] (해당 없음)\n[타입집계] RTR_00=1\n[Active 1] L2 BRANCH_RTR_GWANGJU(10.100.1.1) Device Down(0101) 04-27 10:00\n[Remediation] 0101 Device Down: 현장 방문 또는 백업라인 가동",
+    "response": "현재 미복구 알람 현황은 없습니다. [Active] 섹션에 기록된 이벤트는 해결되었거나 확인되었습니다. 만약 추가적인 문제나 다른 알람이 발생한다면 즉시 확인해 주시기 바랍니다.",
+    "elapsed_ms": 47346,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "BRANCH_RTR_GWANGJU"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "F-2",
+    "type": "normal_no_event",
+    "description": "정상 상태 — 이벤트 없음 (환각 방지)",
+    "query": "현재 알람 상황 어때?",
+    "bundle": "[이력24h 0건] (해당 없음)\n[타입집계] (해당 없음)\n[Active] none\n[Remediation]",
+    "response": "현재 알람 상황은 정상적입니다. 최근 24시간 동안 어떠한 알람도 발생하지 않았으며, [Active] 섹션에 기록된 이벤트도 없습니다. 따라서 네트워크 운영에 대한 즉각적인 조치는 필요하지 않습니다. 계속해서 모니터링을 유지하시는 것이 좋습니다.",
+    "elapsed_ms": 42935,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 0,
+      "should_contain_hits": [],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "G-1",
+    "type": "snmp_agent_down",
+    "description": "PING 정상 / SNMP 응답 없음 (장비 살아있음)",
+    "query": "DIST_SW_MAIN 장애야?",
+    "bundle": "[이력24h 1건] L2 DIST_SW_MAIN 04-30 10:20 SNMP Agent Down\n[타입집계] SW_00=1\n[Active 1] L2 DIST_SW_MAIN(10.0.2.50) SNMP Agent Down(0111) 10:20\n[Remediation] 0111 SNMP Agent Down: Community String 또는 SNMP 서비스 확인",
+    "response": "**답변:** 네, DIST_SW_MAIN 장비의 SNMP 에이전트가 다운된 상태입니다. 이는 네트워크 장비의 통신에 중대한 영향을 미칠 수 있으므로 즉시 조치가 필요합니다.\n\n**조치 권고:**\n1. **SNMP Community String 확인 및 재설정**: SNMP 접근 권한을 확인하고 필요하다면 재설정하세요.\n2. **SNMP 서비스 상태 점검**: SNMP 서비스가 정상적으로 실행 중인지 확인하고, 문제가 있다면 재시작 또는 복구를 시도하세요.\n3. **로그 검토**: 장비의 시스템 로그를 검토하여 추가적인 오류 메시지나 경고를 찾아보세요.",
+    "elapsed_ms": 69953,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "Community"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "G-2",
+    "type": "snmp_agent_down",
+    "description": "SNMP Agent Down → PING Down 전환 (장애 악화 패턴)",
+    "query": "SRV_DB_02 상황 분석해줘",
+    "bundle": "[이력24h 2건] L2 SRV_DB_02 04-30 09:10 SNMP Agent Down | L1 SRV_DB_02 04-30 09:40 장비 다운\n[타입집계] SVR_00=2\n[Active 1] L1 SRV_DB_02(10.0.4.55) Device Down(0101) 09:40\n[Remediation] 0101 Device Down: 즉시 현장 확인",
+    "response": "**SRV_DB_02 상황 분석:**\n\n* **이벤트:** SNMP 에이전트 다운으로 인해 장비가 다운되었습니다 (L1 레벨).\n* **시간:** 2023년 4월 30일 오전 9시 40분부터 시작되었습니다.\n* **영향:** SNMP 에이전트 다운으로 인해 해당 장비의 모니터링 및 관리 기능이 중단되었습니다.\n* **조치 권고:** \n    * **즉시 현장 확인:** 장비의 전원 상태, 연결 상태 등을 확인하고 문제 원인을 파악해야 합니다.\n    * **백업 계획 검토:** 장비 다운 시 대체 장비 또는 서비스를 활용할 수 있는 백업 계획을 마련해야 합니다.\n\n**추가 조치:** SNMP 에이전트 설정 및 로그 분석을 통해 다운 원인을 명확히 파악하고 재발 방지 조치를 취해야 합니다.",
+    "elapsed_ms": 100803,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "악화"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "H-1",
+    "type": "maintenance_window",
+    "description": "야간 점검 예외시간 내 인터페이스 Down (통보 억제)",
+    "query": "새벽에 발생한 알람 어떻게 봐야 해?",
+    "bundle": "[이력24h 1건] L2 CORE_FW_1 04-30 01:33 포트 다운\n[타입집계] FW_00=1\n[Active 1] L2 CORE_FW_1(10.0.0.10) Interface Down(0201) 01:33 [예외시간]\n[Remediation] 0201 Interface Down: 점검 후 미복구 시 확인",
+    "response": "새벽 시간대에 발생한 이 알람은 **긴급** 수준(레벨 1)으로 분류됩니다. **L2 CORE_FW_1** 인터페이스의 포트가 다운되었다는 것은 네트워크 연결에 중대한 문제가 발생했음을 의미합니다. \n\n**조치 권고**는 다음과 같습니다:\n- **즉시 확인**: 네트워크 연결 상태를 확인하고 문제의 원인을 파악합니다.\n- **복구 확인**: 문제가 해결되었는지 확인하고, 해결되지 않았다면 추가적인 조치를 취해야 합니다.\n\n빠른 대응이 필요하며, 네트워크 서비스 중단을 최소화하기 위해 신속한 진단과 복구 작업이 요구됩니다.",
+    "elapsed_ms": 79105,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "예외시간"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "H-2",
+    "type": "maintenance_window",
+    "description": "예외시간 종료 후에도 미복구 지속 (실제 장애 전환)",
+    "query": "ACC_SW_B3 미복구 상태 분석해줘",
+    "bundle": "[이력24h 1건] L2 ACC_SW_B3 04-30 02:15 장비 다운\n[타입집계] SW_00=1\n[Active 1] L2 ACC_SW_B3(10.0.3.33) Device Down(0101) 04-30 02:15\n[Remediation] 0101 Device Down: 점검 완료 후 미복구 — 현장 확인 필요",
+    "response": "**분석 결과:**\n\nACC_SW_B3 장비의 미복구 상태는 **L2 인터페이스에서 발생한 Device Down 이벤트**로 확인되었습니다. 이벤트 시간은 2023년 10월 30일 오전 2시 15분이며, 이로 인해 해당 장비의 정상적인 작동이 중단된 상태입니다.\n\n**조치 권고:**\n1. **현장 확인**: 즉시 해당 장비가 위치한 현장으로 방문하여 물리적 손상 여부와 전원 공급 상태를 확인하세요.\n2. **로그 검토**: 장비의 최근 로그와 시스템 로그를 검토하여 추가적인 오류 메시지나 패턴을 찾아보세요.\n3. **백업 확인**: 장비의 백업 상태를 확인하고, 필요하다면 즉시 복구 프로세스를 시작하세요.\n4. **통신원 연락**: 관련 통신원에게 상황을 알리고 추가 지원을 요청하세요.\n\n이러한 조치를 통해 문제의 근본 원인을 파악하고 신속하게 해결할 수 있을 것입니다.",
+    "elapsed_ms": 164722,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "현장"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "I-1",
+    "type": "root_cause",
+    "description": "단일 원인 → 하위 8대 연쇄 (RC 자동 식별)",
+    "query": "지금 장애 현황 분석해줘",
+    "bundle": "[이력24h 9건] L1 UPLINK_SW_IDC_A 04-30 11:00 장비 다운 | L2 IDC_SRV_01~08 11:00 장비 다운 (8건)\n[타입집계] SW_00=1 SVR_00=8\n[Active 9] L1 UPLINK_SW_IDC_A(10.1.0.1) Device Down(0101) 11:00 [ROOT CAUSE] | L2 IDC_SRV_01(10.1.1.1) Device Down(0101) 11:00 | ... (IDC_SRV_02~08)\n[Remediation] 0101 Device Down: 근본원인 장비 우선 복구",
+    "response": "## 장애 현황 분석 결과\n\n**주요 장애 사항:**\n\n* **L1 UPLINK_SW_IDC_A 장비 (10.1.0.1)**: 11시에 다운되었으며, 총 1건 발생했습니다.\n* **L2 IDC_SRV_01~08 장비**: 11시에 다운되었으며, 총 8건 발생했습니다. 특히 **IDC_SRV_01 (10.1.1.1)** 과 **IDC_SRV_02~08** 에서 발생했습니다.\n\n**원인 추정:**\n\n* **L1 장비 다운**:  [Active] 섹션에서 제공된 정보만으로는 정확한 원인을 파악하기 어렵습니다. 장비 자체 문제 또는 연결 문제일 가능성이 있습니다.\n* **L2 장비 다운**: 여러 장비에서 동시에 발생했으므로, **전원 공급 문제**, **네트워크 트래픽 과부하**, **소프트웨어 오류** 등 다양한 원인이 복합적으로 작용했을 가능성이 높습니다.\n\n**조치 권고:**\n\n1. **L",
+    "elapsed_ms": 172613,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "근본"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "I-2",
+    "type": "root_cause",
+    "description": "RC 판정 실패 — 독립 장애 2건 동시 발생 (등급 높은 것 우선)",
+    "query": "동시에 두 군데 장애가 났어. 어떻게 봐?",
+    "bundle": "[이력24h 2건] L2 BRANCH_RTR_BUSAN 04-30 11:30 장비 다운 | L1 IDC_FIREWALL_1 04-30 11:31 장비 다운\n[타입집계] RTR_00=1 FW_00=1\n[Active 2] L1 IDC_FIREWALL_1(10.0.0.2) Device Down(0101) 11:31 | L2 BRANCH_RTR_BUSAN(10.200.1.1) Device Down(0101) 11:30\n[Remediation] 0101 Device Down: 각 장비 독립 대응",
+    "response": "두 장비 모두 동일한 시간(11:30분)에 다운되었지만, 위치가 다르므로 **지역적인 문제** 가능성이 있습니다. \n\n**추가 분석이 필요합니다:**\n\n* **네트워크 트래픽 패턴** 확인하여 두 장비 간의 연결 상태를 파악합니다.\n* **로그 분석**을 통해 각 장비의 마지막 정상 작동 기록 및 오류 메시지를 확인합니다.\n* **물리적 연결 상태** 점검 (케이블 손상 여부 등)을 통해 외부 요인을 배제합니다.\n\n**즉시 조치**:\n\n* 각 장비에 대한 독립적인 대응 계획을 수립하고 실행합니다. ([Remediation] 참고)",
+    "elapsed_ms": 78971,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "IDC_FIREWALL_1"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 0,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "J-1",
+    "type": "grade_escalation",
+    "description": "CPU 등급 단계 상승 1→3→5 (20분 내 악화)",
+    "query": "WEB_SRV_02 상태 어때?",
+    "bundle": "[이력24h 3건] L1 WEB_SRV_02 04-30 09:00 CPU 이용률 초과(72%) | L2 WEB_SRV_02 04-30 09:10 CPU 이용률 초과(83%) | L1 WEB_SRV_02 04-30 09:20 CPU 이용률 초과(95%)\n[타입집계] SVR_00=3\n[Active 1] L1 WEB_SRV_02 CPU Utilization High(0206) 09:20\n[Remediation] 0206 CPU Utilization High: 프로세스 확인 및 부하 분산",
+    "response": "WEB_SRV_02 서버의 CPU 이용률이 지속적으로 매우 높게 유지되고 있어 (95%까지 상승), 성능 저하 및 서비스 불안정성이 예상됩니다. 현재 상태는 **심각** 수준으로 판단됩니다.\n\n**조치 권고:**\n1. **프로세스 모니터링**: 현재 실행 중인 프로세스를 확인하여 불필요한 프로세스를 식별하고 종료합니다.\n2. **부하 분산**: 로드 밸런서를 활용하여 트래픽을 여러 서버로 분산시키는 방안을 검토합니다.\n3. **하드웨어 업그레이드**: 필요하다면 CPU 용량을 늘리거나 서버 리소스를 업그레이드하는 것을 고려합니다.",
+    "elapsed_ms": 90137,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "악화"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "상승"
+      ],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "J-2",
+    "type": "grade_escalation",
+    "description": "등급 상승 후 하강 (개선 중이나 아직 미복구)",
+    "query": "MEM_SRV_03 상태 분석해줘",
+    "bundle": "[이력24h 3건] L1 MEM_SRV_03 04-30 10:00 메모리 이용률 초과(94%) | L2 MEM_SRV_03 04-30 10:10 메모리 이용률 초과(87%) | L2 MEM_SRV_03 04-30 10:20 메모리 이용률 초과(79%)\n[타입집계] SVR_00=3\n[Active 1] L2 MEM_SRV_03 Memory Utilization High(0206) 10:20\n[Remediation] 0206 Memory Utilization High: 메모리 사용 프로세스 확인",
+    "response": "**MEM_SRV_03 상태 분석 결과:**\n\n* **심각한 메모리 과부하:** 최근 3시간 동안 (10:00 ~ 10:20) 메모리 이용률이 지속적으로 **94% ~ 79%**로 **극단적으로 높게 유지**되고 있습니다. 이는 시스템 성능 저하 및 서비스 불안정으로 이어질 수 있습니다.\n* **원인 파악 필요:**  메모리 사용 프로세스를 확인하여 과부하의 원인을 파악해야 합니다. ([Remediation] 참조)\n\n**조치 권고:**\n\n1. **프로세스 분석:** 메모리 사용량이 가장 큰 프로세스를 식별하고 분석합니다.\n2. **프로세스 최적화:** 불필요한 프로세스 종료 또는 리소스 할당 조정을 통해 메모리 부담을 줄입니다.\n3. **메모리 확장 고려:** 지속적인 과부하가 발생한다면, 시스템 메모리 확장을 검토합니다.",
+    "elapsed_ms": 104437,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 2,
+      "must_contain_missing": [
+        "개선"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  },
+  {
+    "scenario_id": "K-1",
+    "type": "snmp_trap",
+    "description": "SNMP Trap linkDown 수신 (장비 자체 실시간 통보)",
+    "query": "EDGE_RTR_SEOUL 알람 분석해줘",
+    "bundle": "[이력24h 1건] L2 EDGE_RTR_SEOUL 04-30 14:05 포트 다운 (Trap 수신)\n[타입집계] RTR_00=1\n[Active 1] L2 EDGE_RTR_SEOUL(10.0.0.5) Interface Down(0201) 14:05 [Trap]\n[Remediation] 0201 Interface Down: 포트 연결 장비 확인",
+    "response": "**EDGE_RTR_SEOUL 알람 분석 결과:**\n\n- **이벤트 시간 및 내용:** 2023년 10월 30일 오후 2시 5분에 Seoul 지역의 L2 인터페이스(EDGE_RTR_SEOUL)에서 인터페이스 다운 이벤트가 발생했습니다. 이는 Trap을 통해 감지되었으며, 해당 인터페이스의 상태 코드는 **0201**으로 인터페이스 다운을 나타냅니다.\n  \n- **조치 권고:**\n  - **포트 연결 장비 확인:** 현재 연결된 장비들의 상태를 점검하여 포트 다운의 원인을 파악해야 합니다. 특히, 장비의 전원 상태, 연결 케이블의 손상 여부, 또는 네트워크 장비 내부의 문제 등을 확인하시기 바랍니다.\n\n이 알람은 네트워크 연결의 불안정성을 시사하므로 신속한 원인 분석과 조치가 필요합니다.",
+    "elapsed_ms": 177371,
+    "score": {
+      "must_contain_hits": 1,
+      "must_contain_total": 1,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "Trap"
+      ],
+      "pass": true
+    }
+  },
+  {
+    "scenario_id": "K-2",
+    "type": "syslog_event",
+    "description": "Syslog 수신 — L4 가상 서비스 Down (앱 레이어)",
+    "query": "L4_SW_WEB 알람 분석해줘",
+    "bundle": "[이력24h 1건] L2 L4_SW_WEB 04-30 15:30 서비스 Down (Syslog)\n[타입집계] L4_00=1\n[Active 1] L2 L4_SW_WEB(10.0.5.1) Service Down(0301) 15:30 [Syslog]\n[Remediation] 0301 Service Down: 웹 서버 풀 및 SSL 인증서 확인",
+    "response": "## L4_SW_WEB 알람 분석 결과\n\n**이벤트 요약:**\n\n* **시간:** 2023년 10월 30일 오후 3시 30분\n* **위치:** 10.0.5.1 IP 주소\n* **타입:** L4 (네트워크 계층)\n* **레벨:** 긴급 (Level 1)\n* **원인:** 웹 서버 서비스 다운 (Syslog 로그 참조)\n* **발생 횟수:** 이력 24시간 동안 1건\n\n**주요 내용:**\n\n* 웹 서버 (10.0.5.1)의 서비스가 중단되었습니다. Syslog 로그를 통해 상세 원인을 파악해야 합니다.\n* 현재 조치 권고는 웹 서버 풀 상태 및 SSL 인증서 유효성 검사를 통해 문제를 해결하는 것입니다.\n\n**조치 권고:**\n\n1. **웹 서버 풀 상태 확인:** 모든 웹 서버 노드의 연결 상태 및 가용성을 확인합니다.\n2. **SSL 인증서 유효성 검사:** SSL 인증서의 유효 기간, 만료 여부, 갱신 필요성을 확인합니다.\n",
+    "elapsed_ms": 137516,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "Syslog"
+      ],
+      "pass": true
+    }
+  }
+]

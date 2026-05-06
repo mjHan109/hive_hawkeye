@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "C-2",
+    "type": "utilization_exceed",
+    "description": "디스크 이용률 급상승 (30분 내 26%↑, 긴급, 미복구)",
+    "query": "서버 상태 어때?",
+    "bundle": "[이력24h 1건] L1 LOG_SRV_02 04-30 16:44 디스크 이용률 초과(97%)\n[타입집계] SVR_00=1\n[Active 1] L1 LOG_SRV_02(10.0.4.22) Disk Utilization High(0301) 16:44\n[Remediation] 0301 Disk Utilization High: 디스크 공간 확보 필요",
+    "response": "**상태:** 현재 정상 상태입니다. 하지만 이력이 존재하며 [Active] 상태인 L1 LOG_SRV_02(10.0.4.22) 장비에서 디스크 이용률이 97%로 초과되어 경고 상태(0301)가 발생한 이력이 있습니다. 이는 미복구 상태로 분류되며, **근본 원인 장비**는 L1 LOG_SRV_02입니다. **조치**는 디스크 공간 확보를 위한 작업이 필요합니다.",
+    "elapsed_ms": 68570,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 3,
+      "must_contain_missing": [
+        "긴급"
+      ],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": false
+    }
+  }
+]

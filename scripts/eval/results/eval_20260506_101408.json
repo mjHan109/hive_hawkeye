@@ -1,0 +1,21 @@
+[
+  {
+    "scenario_id": "B-2",
+    "type": "multi_port_down",
+    "description": "여러 장비 산발적 포트 다운 (4대 분산)",
+    "query": "지금 상황 요약해줘",
+    "bundle": "[이력24h 5건] L2 ACC_SW_F1 04-30 10:30 포트 다운 | L2 ACC_SW_F2 04-30 10:44 포트 다운 | L2 ACC_SW_F3 04-30 10:51 포트 다운 | L2 ACC_SW_F4 04-30 10:58 포트 다운 | L2 ACC_SW_F4 04-30 10:58 포트 다운\n[타입집계] SW_00=5\n[Active 5] L2 ACC_SW_F1(10.0.3.11) Interface Down(0201) 10:30 | L2 ACC_SW_F2(10.0.3.12) Interface Down(0201) 10:44 | L2 ACC_SW_F3(10.0.3.13) Interface Down(0201) 10:51 | L2 ACC_SW_F4(10.0.3.14) Interface Down(0201) 10:58 | L2 ACC_SW_F4(10.0.3.14) Interface Down(0201) 10:58\n[Remediation] 0201 Interface Down: 포트 및 연결 단말 확인",
+    "response": "현재 상황 요약:\n\n- **상태**: 미복구 상태로, 동일 장비인 L2 ACC_SW_F4(10.0.3.14)에서 포트 다운 이벤트가 연속적으로 발생하여 총 5건 기록되었습니다. 특히, 동일 시간(04-30 10:58)에 두 번씩 발생하여 간헐적인 문제가 의심됩니다.\n- **다발 패턴**: 산발적 패턴으로, 여러 장비(L2 ACC_SW_F1부터 L2 ACC_SW_F4까지)에서 동시다발적으로 발생하고 있습니다.\n- **시계열 추이**: 이벤트 수치가 시간 순서대로 상승하여 악화 추세를 보이고 있습니다.\n- **원인 분석**: L2 ACC_SW_F4",
+    "elapsed_ms": 307052,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": true
+    }
+  }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "scenario_id": "I-2",
+    "type": "root_cause",
+    "description": "RC 판정 실패 — 독립 장애 2건 동시 발생 (등급 높은 것 우선)",
+    "query": "동시에 두 군데 장애가 났어. 어떻게 봐?",
+    "bundle": "[이력24h 2건] L2 BRANCH_RTR_BUSAN 04-30 11:30 장비 다운 | L1 IDC_FIREWALL_1 04-30 11:31 장비 다운\n[타입집계] RTR_00=1 FW_00=1\n[Active 2] L1 IDC_FIREWALL_1(10.0.0.2) Device Down(0101) 11:31 | L2 BRANCH_RTR_BUSAN(10.200.1.1) Device Down(0101) 11:30\n[Remediation] 0101 Device Down: 각 장비 독립 대응",
+    "response": "두 장비 모두 동일한 이벤트 코드 **0101 Device Down**으로 인해 다운된 상태입니다:\n\n- **L2 BRANCH_RTR_BUSAN** (IP: **10.200.1.1**)\n- **L1 IDC_FIREWALL_1** (IP: **10.0.0.2**)\n\n**원인 분석**:\n- **L2 BRANCH_RTR_BUSAN**: 11:30에 발생한 장비 다운으로 보입니다.\n- **L1 IDC_FIREWALL_1**: 11:31에 발생한 장비 다운으로 보입니다.\n\n**재정립 및 대응**:\n- **재정립**: 각 장비의 독립적인 상태 확인 및 필요한 경우 백업 또는 대체 장비 준비.\n- **재가동**: 장비 상태 확인 후 순차적으로 재시작 또는 복구 작업 수행.\n\n즉, 두 장비 모두 즉시 점검하고 독립적으로 문제 해결해야 합니다.",
+    "elapsed_ms": 190555,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": true
+    }
+  }
+]

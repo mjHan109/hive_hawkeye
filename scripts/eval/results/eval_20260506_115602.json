@@ -1,0 +1,21 @@
+[
+  {
+    "scenario_id": "I-2",
+    "type": "root_cause",
+    "description": "RC 판정 실패 — 독립 장애 2건 동시 발생 (등급 높은 것 우선)",
+    "query": "동시에 두 군데 장애가 났어. 어떻게 봐?",
+    "bundle": "[이력24h 2건] L2 BRANCH_RTR_BUSAN 04-30 11:30 장비 다운 | L1 IDC_FIREWALL_1 04-30 11:31 장비 다운\n[타입집계] RTR_00=1 FW_00=1\n[Active 2] L1 IDC_FIREWALL_1(10.0.0.2) Device Down(0101) 11:31 | L2 BRANCH_RTR_BUSAN(10.200.1.1) Device Down(0101) 11:30\n[Remediation] 0101 Device Down: 각 장비 독립 대응",
+    "response": "두 장비, **IDC_FIREWALL_1**과 **BRANCH_RTR_BUSAN**에서 동시에 **Device Down** 이벤트가 발생한 것은 **독립적** 장애로 보입니다. 각 장비가 독립적으로 문제를 겪고 있어 동시에 대응해야 할 필요가 있습니다. 현재 상태는 다음과 같습니다:\n\n- **IDC_FIREWALL_1** (IP: 10.0.0.2)\n  - **이벤트 코드**: Device Down (0101)\n  - **시간**: 2024-04-30 11:31\n\n- **BRANCH_RTR_BUSAN** (IP: 10.200.1.1)\n  - **이벤트 코드**: Device Down (01",
+    "elapsed_ms": 99097,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 2,
+      "must_reference_total": 2,
+      "should_contain_hits": [],
+      "pass": true
+    }
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "scenario_id": "E-1",
+    "type": "complex_fault",
+    "description": "상위 라우터 다운 → 하위 장비 30대 연쇄 Down (Root Cause 판정)",
+    "query": "지금 상황 분석하고 조치 방향 알려줘",
+    "bundle": "[이력24h 31건] L1 IDC_CORE_RTR_1 04-30 09:00 장비 다운 | L2 IDC_ACC_SW_01 04-30 09:00 장비 다운 | L2 IDC_ACC_SW_02 04-30 09:00 장비 다운 | ... (서버 28대 포함 총 30대 연쇄)\n[타입집계] RTR_00=1 SW_00=2 SVR_00=28\n[Active 31] L1 IDC_CORE_RTR_1(10.0.0.1) Device Down(0101) 09:00 [ROOT CAUSE] | L2 IDC_ACC_SW_01(10.0.1.1) Device Down(0101) 09:00 | L2 IDC_ACC_SW_02(10.0.1.2) Device Down(0101) 09:00 | ... (IDC_SRV_01~28)\n[Remediation] 0101 Device Down: 백업라인 가동, 근본원인 장비 우선 복구",
+    "response": "**상황 분석:**\n\n* **긴급** 상태입니다. 24시간 동안 31건의 장비 다운 이벤트가 연쇄적으로 발생했으며, 서버 28대가 포함된 총 30대의 장비가 영향을 받았습니다.\n* **근본 원인 장비**:  **L1 IDC_CORE_RTR_1** (IP: 1",
+    "elapsed_ms": 173136,
+    "score": {
+      "must_contain_hits": 2,
+      "must_contain_total": 2,
+      "must_contain_missing": [],
+      "hallucination_violations": [],
+      "must_reference_hits": 1,
+      "must_reference_total": 2,
+      "should_contain_hits": [
+        "연쇄"
+      ],
+      "pass": true
+    }
+  }
+]
