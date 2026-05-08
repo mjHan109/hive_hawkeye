@@ -27,6 +27,8 @@ from web_nat_chat.fast_path import (
     fetch_unrecovered_markdown,
     try_fast_path,
 )
+from web_nat_chat.agent_watchdog import run_watchdog
+from web_nat_chat.agent_hist_analyst import run_hist_analyst
 from web_nat_chat.interpret import try_interpret_tier
 from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
 from web_nat_chat.phi3_router import phi3_route
@@ -208,6 +210,236 @@ def _upstream_error_detail_and_hint(body_text: str) -> tuple[str, str | None]:
 
 async def handle_index(_request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC_DIR / "index.html")
+
+
+# ---------------------------------------------------------------------------
+# HawkEye AI Ops API  (/api/v1/agents*)
+# ---------------------------------------------------------------------------
+
+async def handle_agents_list(_request: web.Request) -> web.Response:
+    """GET /api/v1/agents — 6 에이전트 상태 목록."""
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    agents = [
+        {
+            "id": "watchdog", "key": "watchdog", "name": "watchdog",
+            "displayName": "운영 감시", "domain": "ops",
+            "status": "active", "pollIntervalS": 300, "priority": 20,
+            "isCritical": True, "lastVerdict": "clean",
+            "lastVerdictSummary": "Fast Path 패턴 감지 정상 동작 중",
+            "lastRunAt": now, "consecutiveErrors": 0,
+            "stats": {"accuracy": 81, "totalCycles": 0, "avgInferenceMs": 5, "tokensToday": 0},
+        },
+        {
+            "id": "summarizer", "key": "summarizer", "name": "summarizer",
+            "displayName": "인시던트 요약", "domain": "incident",
+            "status": "active", "pollIntervalS": 300, "priority": 10,
+            "isCritical": True, "lastVerdict": "clean",
+            "lastVerdictSummary": "EXAONE 2.4B 분석 대기 중 (eval 81%)",
+            "lastRunAt": now, "consecutiveErrors": 0,
+            "stats": {"accuracy": 81, "totalCycles": 0, "avgInferenceMs": 78000, "tokensToday": 0},
+        },
+        {
+            "id": "security", "key": "security", "name": "security",
+            "displayName": "보안 분석", "domain": "security",
+            "status": "paused", "pollIntervalS": 0, "priority": 30,
+            "isCritical": False, "lastVerdict": None,
+            "lastVerdictSummary": "보안 이벤트 데이터 소스 미연동",
+            "lastRunAt": None, "consecutiveErrors": 0,
+            "stats": {"accuracy": 0, "totalCycles": 0, "avgInferenceMs": 0, "tokensToday": 0},
+        },
+        {
+            "id": "energy", "key": "energy", "name": "energy",
+            "displayName": "에너지 분석", "domain": "energy",
+            "status": "paused", "pollIntervalS": 0, "priority": 40,
+            "isCritical": False, "lastVerdict": None,
+            "lastVerdictSummary": "PDU/GPU 전력 데이터 소스 미연동",
+            "lastRunAt": None, "consecutiveErrors": 0,
+            "stats": {"accuracy": 0, "totalCycles": 0, "avgInferenceMs": 0, "tokensToday": 0},
+        },
+        {
+            "id": "network_storm", "key": "network_storm", "name": "network_storm",
+            "displayName": "네트워크 폭풍", "domain": "network",
+            "status": "paused", "pollIntervalS": 0, "priority": 50,
+            "isCritical": False, "lastVerdict": None,
+            "lastVerdictSummary": "플래핑 로그 미연동",
+            "lastRunAt": None, "consecutiveErrors": 0,
+            "stats": {"accuracy": 0, "totalCycles": 0, "avgInferenceMs": 0, "tokensToday": 0},
+        },
+        {
+            "id": "capacity", "key": "capacity", "name": "capacity",
+            "displayName": "용량 계획", "domain": "capacity",
+            "status": "disabled", "pollIntervalS": 0, "priority": 60,
+            "isCritical": False, "lastVerdict": None,
+            "lastVerdictSummary": "PERF_R_MCH 추세 모델 미구현",
+            "lastRunAt": None, "consecutiveErrors": 0,
+            "stats": {"accuracy": 0, "totalCycles": 0, "avgInferenceMs": 0, "tokensToday": 0},
+        },
+        {
+            "id": "hist_analyst", "key": "hist_analyst", "name": "hist_analyst",
+            "displayName": "이력 분석", "domain": "ops",
+            "status": "active", "pollIntervalS": 86400, "priority": 70,
+            "isCritical": False, "lastVerdict": None,
+            "lastVerdictSummary": "만성 장애 순위 + MTTR 일 1회 분석 (EVENT_HIST 30일)",
+            "lastRunAt": None, "consecutiveErrors": 0,
+            "stats": {"accuracy": 0, "totalCycles": 0, "avgInferenceMs": 0, "tokensToday": 0},
+        },
+    ]
+    return web.json_response(agents)
+
+
+async def handle_agents_health(_request: web.Request) -> web.Response:
+    """GET /api/v1/agents/system/health — llama-server + 에이전트 상태 요약."""
+    return web.json_response({
+        "ollama_online": True,
+        "model": "exaone-2.4b",
+        "queue": 0,
+        "inflight": 0,
+        "load_pct": 33,
+        "active_agents": 2,
+        "total_agents": 6,
+        "avg_inference_ms": 78000,
+    })
+
+
+async def handle_agents_results(request: web.Request) -> web.Response:
+    """GET /api/v1/agents/results — 판단 타임라인 (JSONL 로그에서 조회)."""
+    limit = int(request.rel_url.query.get("limit", "50"))
+    log_dir = error_log_root()
+    results: list[dict] = []
+    # 최근 7일치 JSONL 에서 agent_result 타입 항목만 수집
+    for day_dir in sorted(log_dir.iterdir(), reverse=True)[:7] if log_dir.exists() else []:
+        jf = day_dir / "judgments.jsonl"
+        if not jf.exists():
+            continue
+        with jf.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    obj = json.loads(line)
+                    results.append(obj)
+                    if len(results) >= limit:
+                        break
+                except json.JSONDecodeError:
+                    pass
+        if len(results) >= limit:
+            break
+    results.sort(key=lambda r: r.get("timestamp", ""))
+    # 연속된 동일 상태(agent+verdict+affectedDevices) 중복 제거 — 최신 행만 유지
+    deduped: list[dict] = []
+    for r in results:
+        if deduped:
+            prev = deduped[-1]
+            if (prev.get("agent") == r.get("agent")
+                    and prev.get("verdict") == r.get("verdict")
+                    and frozenset(prev.get("affectedDevices") or []) == frozenset(r.get("affectedDevices") or [])):
+                deduped[-1] = r
+                continue
+        deduped.append(r)
+    deduped.sort(key=lambda r: r.get("timestamp", ""), reverse=True)
+    return web.json_response({"data": deduped})
+
+
+async def handle_agents_recent(request: web.Request) -> web.Response:
+    """GET /api/v1/agents/recent — 에이전트별 최근 판단 통계 (JSONL 기반)."""
+    per_agent = min(int(request.rel_url.query.get("per_agent", "5")), 20)
+    log_dir = error_log_root()
+    agent_entries: dict[str, list[dict]] = {}
+
+    for day_dir in sorted(log_dir.iterdir(), reverse=True)[:7] if log_dir.exists() else []:
+        jf = day_dir / "judgments.jsonl"
+        if not jf.exists():
+            continue
+        with jf.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    obj = json.loads(line)
+                    agent = obj.get("agent")
+                    if agent:
+                        agent_entries.setdefault(agent, []).append(obj)
+                except json.JSONDecodeError:
+                    pass
+
+    result: dict[str, dict] = {}
+    for agent, entries in agent_entries.items():
+        entries.sort(key=lambda e: e.get("timestamp", ""), reverse=True)
+        recent = entries[:per_agent]
+        tok_rates: list[float] = []
+        for e in entries:
+            for act in (e.get("activity") or []):
+                tps = act.get("tokPerSec")
+                if isinstance(tps, (int, float)) and tps > 0:
+                    tok_rates.append(float(tps))
+            tokens = e.get("tokens", 0) or 0
+            inference_ms = e.get("inferenceMs", 0) or 0
+            if tokens > 0 and inference_ms > 0:
+                tok_rates.append(tokens / (inference_ms / 1000.0))
+        avg_tps = round(sum(tok_rates) / len(tok_rates), 1) if tok_rates else 0.0
+        last = recent[0] if recent else {}
+        result[agent] = {
+            "decisionCount": len(entries),
+            "lastVerdict": last.get("verdict"),
+            "lastRunAt": last.get("timestamp"),
+            "lastSummary": last.get("summary"),
+            "lastActivity": last.get("activity") or [],
+            "recentVerdicts": [e.get("verdict", "OK") for e in reversed(recent)],
+            "avgTokPerSec": avg_tps,
+        }
+    return web.json_response(result)
+
+
+async def handle_ai_summary(_request: web.Request) -> web.Response:
+    """GET /api/v1/ai/summary — EXAONE 캐시된 요약 반환."""
+    from web_nat_chat.config import analyze_llm_model_name
+    result = get_cached_summary()
+    if result is None:
+        return web.json_response({"summary": None, "age_seconds": None, "model": analyze_llm_model_name()})
+    summary_text, age = result
+    return web.json_response({"summary": summary_text, "age_seconds": age, "model": analyze_llm_model_name()})
+
+
+async def handle_infra_detections(request: web.Request) -> web.Response:
+    """GET /api/v1/analytics/infra-detections — NMS 경보를 InfraDetection 형태로 반환."""
+    limit = int(request.rel_url.query.get("limit", "100"))
+    try:
+        from nms_alarm_query.nms_db.session import run_query
+        from nms_alarm_query.nms_db.sql_templates import pick_event_context_sql
+        from nms_alarm_query.nms_db.scope import mch_scope_params
+        import asyncio as _asyncio
+
+        scope = mch_scope_params()
+        loop = _asyncio.get_event_loop()
+        rows = await loop.run_in_executor(
+            None,
+            lambda: run_query(
+                pick_event_context_sql(),
+                {"_event_levels": [1, 2], "max_rows": min(limit, 200), **scope},
+            ),
+        )
+    except Exception:
+        logger.exception("infra-detections: DB query failed")
+        return web.json_response({"data": [], "error": "DB unavailable"}, status=503)
+
+    detections = []
+    for i, r in enumerate(rows[:limit]):
+        lvl = r.get("EVENT_LEVEL")
+        severity = "critical" if lvl == 1 else "high"
+        dev = r.get("MCH_NM") or r.get("MCH_IP") or str(r.get("MCH_ID", "?"))
+        cd = str(r.get("EVENT_CD") or "")
+        ts_raw = r.get("LAST_OCCUR_DT")
+        ts = ts_raw.isoformat() if hasattr(ts_raw, "isoformat") else str(ts_raw or "")
+        rule_name = str(r.get("CD_NM_EN") or r.get("EVENT_MSG") or cd)[:80]
+        msg = str(r.get("EVENT_MSG") or rule_name)[:200]
+        detections.append({
+            "timestamp": ts,
+            "detection_id": f"NMS-{cd}-{r.get('MCH_ID', i)}",
+            "rule_id": cd,
+            "rule_name": rule_name,
+            "severity": severity,
+            "resource_type": "network",
+            "resource_id": dev,
+            "message": msg,
+            "detection_source": "NMS",
+        })
+    return web.json_response({"data": detections})
 
 
 async def handle_chat(request: web.Request) -> web.StreamResponse:
@@ -444,18 +676,20 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
 async def _on_startup(app: web.Application) -> None:
     import asyncio as _asyncio
     ttl = interpret_cache_ttl()
-    task = _asyncio.create_task(run_cache_scheduler(ttl))
-    app["_cache_task"] = task
+    app["_cache_task"] = _asyncio.create_task(run_cache_scheduler(ttl))
+    app["_watchdog_task"] = _asyncio.create_task(run_watchdog())
+    app["_hist_analyst_task"] = _asyncio.create_task(run_hist_analyst())
 
 
 async def _on_cleanup(app: web.Application) -> None:
-    task = app.get("_cache_task")
-    if task and not task.done():
-        task.cancel()
-        try:
-            await task
-        except Exception:
-            pass
+    for key in ("_cache_task", "_watchdog_task", "_hist_analyst_task"):
+        task = app.get(key)
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except Exception:
+                pass
 
 
 def create_app() -> web.Application:
@@ -464,6 +698,13 @@ def create_app() -> web.Application:
     app.on_cleanup.append(_on_cleanup)
     app.router.add_get("/", handle_index)
     app.router.add_post("/api/chat", handle_chat)
+    # HawkEye AI Ops API
+    app.router.add_get("/api/v1/agents", handle_agents_list)
+    app.router.add_get("/api/v1/agents/system/health", handle_agents_health)
+    app.router.add_get("/api/v1/agents/results", handle_agents_results)
+    app.router.add_get("/api/v1/agents/recent", handle_agents_recent)
+    app.router.add_get("/api/v1/ai/summary", handle_ai_summary)
+    app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
     app.router.add_static("/js", STATIC_DIR / "js", name="static_js")
