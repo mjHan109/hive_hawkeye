@@ -31,6 +31,7 @@ from web_nat_chat.agent_watchdog import run_watchdog
 from web_nat_chat.agent_hist_analyst import run_hist_analyst
 from web_nat_chat.interpret import try_interpret_tier
 from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
+from web_nat_chat.judgment_logger import log_operator_action, load_operator_actions, _ID_RE
 from web_nat_chat.phi3_router import phi3_route
 
 # ---------------------------------------------------------------------------
@@ -396,6 +397,123 @@ async def handle_ai_summary(_request: web.Request) -> web.Response:
     return web.json_response({"summary": summary_text, "age_seconds": age, "model": analyze_llm_model_name()})
 
 
+_AUDIT_AGENT_MAP = {"watchdog": "Triage", "hist_analyst": "RCA", "summarizer": "Report"}
+
+
+def _judgment_to_audit_record(obj: dict, idx: int, op_action: dict | None = None) -> dict:
+    """judgment JSONL 레코드 → hawkeye DecisionAuditPage AuditRecord 형식 변환."""
+    agent = _AUDIT_AGENT_MAP.get(obj.get("agent", ""), "Summary")
+    verdict = (obj.get("verdict") or "").upper()
+
+    if op_action:
+        action = op_action.get("action", "")
+        decision = {"approve": "approved", "reject": "rejected", "modify": "modified"}.get(action, "reviewed")
+    else:
+        decision = "pending" if verdict in ("CRIT", "WARN", "OK") else "reviewed"
+
+    issues = obj.get("issues") or []
+    checks = [{"name": f"{iss.get('t', '')}: {iss.get('d', '')}", "pass": False} for iss in issues]
+    checks.append({"name": "실행 완료", "pass": (obj.get("pass") or 0) == 1})
+
+    v_pass = sum(1 for c in checks if c["pass"])
+    v_total = len(checks)
+
+    ts = obj.get("timestamp", "")
+    time_str = ts[:16].replace("T", " ") if len(ts) >= 16 else ts
+
+    inc_id = obj.get("id", f"INC-{idx:04d}")
+    parts = inc_id.split("-")
+    inc_short = "-".join(parts[-2:]) if len(parts) >= 2 else inc_id
+
+    snapshot = str(obj.get("dataSnapshot") or "")
+    input_summary = snapshot.replace("\n", " ")[:120]
+
+    ai_output = obj.get("summary", "")
+    if op_action and op_action.get("modifiedContent"):
+        ai_output = op_action["modifiedContent"]
+
+    return {
+        "key": inc_id,
+        "time": time_str,
+        "agent": agent,
+        "incidentId": inc_short,
+        "decision": decision,
+        "verificationPass": v_pass,
+        "verificationTotal": v_total,
+        "hash": obj.get("hash", ""),
+        "confidence": 100 if obj.get("model") == "rule-based" else 81,
+        "inputSummary": input_summary,
+        "aiOutput": ai_output,
+        "verificationChecks": checks,
+        "policyApplied": "",
+        "operatorReason": op_action.get("reason", "") if op_action else "",
+        "operatorId": op_action.get("operatorId", "") if op_action else "",
+    }
+
+
+async def handle_ai_ops_decisions(request: web.Request) -> web.Response:
+    """GET /api/v1/ai-ops/decisions — judgment JSONL → DecisionAuditPage AuditRecord 목록."""
+    limit = min(int(request.rel_url.query.get("limit", "200")), 500)
+    log_dir = error_log_root()
+    raw: list[dict] = []
+
+    for day_dir in sorted(log_dir.iterdir(), reverse=True)[:14] if log_dir.exists() else []:
+        jf = day_dir / "judgments.jsonl"
+        if not jf.exists():
+            continue
+        with jf.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    raw.append(json.loads(line))
+                    if len(raw) >= limit:
+                        break
+                except json.JSONDecodeError:
+                    pass
+        if len(raw) >= limit:
+            break
+
+    op_actions = load_operator_actions(log_dir)
+    records = [_judgment_to_audit_record(obj, i, op_actions.get(obj.get("id", ""))) for i, obj in enumerate(raw)]
+    records.sort(key=lambda r: r["time"], reverse=True)
+    return web.json_response({"data": records, "total": len(records)})
+
+
+async def handle_decision_action(request: web.Request) -> web.Response:
+    """POST /api/v1/ai-ops/decisions/{id}/approve|reject|modify — 운영자 승인 액션."""
+    judgment_id = request.match_info["id"]
+    action = request.match_info["action"]
+
+    if not _ID_RE.match(judgment_id):
+        return web.json_response({"error": "invalid judgment id"}, status=400)
+    if action not in ("approve", "reject", "modify"):
+        return web.json_response({"error": "invalid action"}, status=400)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    operator_id = str(body.get("operatorId") or "")[:64]
+    reason = str(body.get("reason") or "")[:500]
+    modified_content = str(body.get("modifiedContent") or "")[:2000]
+
+    try:
+        log_operator_action(
+            judgment_id=judgment_id,
+            action=action,
+            operator_id=operator_id,
+            reason=reason,
+            modified_content=modified_content,
+        )
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    except Exception:
+        logger.exception("handle_decision_action: write failed id=%s", judgment_id)
+        return web.json_response({"error": "internal error"}, status=500)
+
+    return web.json_response({"id": judgment_id, "action": action, "ok": True})
+
+
 async def handle_infra_detections(request: web.Request) -> web.Response:
     """GET /api/v1/analytics/infra-detections — NMS 경보를 InfraDetection 형태로 반환."""
     limit = int(request.rel_url.query.get("limit", "100"))
@@ -704,6 +822,10 @@ def create_app() -> web.Application:
     app.router.add_get("/api/v1/agents/results", handle_agents_results)
     app.router.add_get("/api/v1/agents/recent", handle_agents_recent)
     app.router.add_get("/api/v1/ai/summary", handle_ai_summary)
+    app.router.add_get("/api/v1/ai-ops/decisions", handle_ai_ops_decisions)
+    app.router.add_post("/api/v1/ai-ops/decisions/{id}/approve", handle_decision_action)
+    app.router.add_post("/api/v1/ai-ops/decisions/{id}/reject", handle_decision_action)
+    app.router.add_post("/api/v1/ai-ops/decisions/{id}/modify", handle_decision_action)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")

@@ -16,6 +16,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 from web_nat_chat.config import error_log_root
 
@@ -77,6 +78,7 @@ def log_judgment(
     issues: list[dict],    # [{s, t, d}]
     data_snapshot: str,
     activity: list[dict],  # [{step, timestamp, detail, durationMs?, tokensUsed?, tokPerSec?}]
+    threat_context: dict | None = None,  # CISA KEV / EPSS 위협 컨텍스트 (없으면 생략)
 ) -> None:
     """Write one VerdictResult entry to today's judgments.jsonl."""
     now = datetime.now(KST)
@@ -96,6 +98,8 @@ def log_judgment(
         "dataSnapshot": data_snapshot,
         "activity": activity,
     }
+    if threat_context is not None:
+        entry["threatContext"] = threat_context
     try:
         day_dir = error_log_root() / now.strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
@@ -105,3 +109,75 @@ def log_judgment(
         logger.debug("judgment logged: id=%s agent=%s verdict=%s", entry["id"], agent, verdict)
     except Exception:
         logger.exception("judgment_logger: write failed for agent=%s", agent)
+
+
+# ID 형식: INC-YYYYMMDD-NNNN-AGT
+_ID_RE = re.compile(r"^INC-(\d{8})-\d{4}-[A-Z]{3}$")
+_VALID_ACTIONS = frozenset({"approve", "reject", "modify"})
+
+
+def log_operator_action(
+    *,
+    judgment_id: str,
+    action: str,                     # 'approve' | 'reject' | 'modify'
+    operator_id: str = "",
+    reason: str = "",
+    modified_content: str = "",
+) -> None:
+    """운영자 피드백을 operator_actions.jsonl 에 기록한다.
+
+    ID 에 포함된 날짜(YYYYMMDD)로 올바른 day_dir 을 결정하므로
+    판단 발생일이 다르더라도 정확히 매칭된다.
+    """
+    if action not in _VALID_ACTIONS:
+        raise ValueError(f"invalid action: {action!r}")
+    m = _ID_RE.match(judgment_id)
+    if not m:
+        raise ValueError(f"invalid judgment_id format: {judgment_id!r}")
+    date_str = m.group(1)                         # YYYYMMDD
+    day_label = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}"  # YYYY-MM-DD
+    now = datetime.now(KST)
+    entry = {
+        "id": judgment_id,
+        "action": action,
+        "operatorId": operator_id,
+        "reason": reason,
+        "modifiedContent": modified_content,
+        "timestamp": now.isoformat(),
+    }
+    try:
+        day_dir = error_log_root() / day_label
+        day_dir.mkdir(parents=True, exist_ok=True)
+        af = day_dir / "operator_actions.jsonl"
+        with af.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        logger.debug("operator_action logged: id=%s action=%s", judgment_id, action)
+    except Exception:
+        logger.exception("judgment_logger: operator_action write failed id=%s", judgment_id)
+
+
+def load_operator_actions(log_dir: Path, days: int = 14) -> dict[str, dict]:
+    """최근 N일치 operator_actions.jsonl 을 읽어 {judgment_id: latest_action} 반환.
+
+    동일 판단에 여러 번 액션이 있으면 가장 늦은 timestamp 를 유지한다.
+    """
+    result: dict[str, dict] = {}
+    if not log_dir.exists():
+        return result
+    for day_dir in sorted(log_dir.iterdir(), reverse=True)[:days]:
+        af = day_dir / "operator_actions.jsonl"
+        if not af.exists():
+            continue
+        with af.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    obj = json.loads(line)
+                    jid = obj.get("id", "")
+                    if not jid:
+                        continue
+                    existing = result.get(jid)
+                    if existing is None or obj.get("timestamp", "") >= existing.get("timestamp", ""):
+                        result[jid] = obj
+                except json.JSONDecodeError:
+                    pass
+    return result
