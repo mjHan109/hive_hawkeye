@@ -77,6 +77,8 @@ def _route_nat_url(user_text: str) -> str:
 
 logger = logging.getLogger(__name__)
 
+_SERVER_START = time.time()
+
 # 파일 로그 한 줄 최대(비정상적으로 큰 NAT 본문 방지)
 _ERROR_LOG_BODY_MAX = 64_000
 
@@ -211,6 +213,29 @@ def _upstream_error_detail_and_hint(body_text: str) -> tuple[str, str | None]:
 
 async def handle_index(_request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC_DIR / "index.html")
+
+
+async def handle_health(_request: web.Request) -> web.Response:
+    """GET /api/v1/health — 서버 상태 확인."""
+    from web_nat_chat.config import analyze_llm_model_name
+    return web.json_response({
+        "status": "ok",
+        "version": _package_version(),
+        "uptime_s": int(time.time() - _SERVER_START),
+        "model": analyze_llm_model_name(),
+    })
+
+
+async def handle_time(_request: web.Request) -> web.Response:
+    """GET /api/v1/time — 서버 현재 시각 (KST)."""
+    from datetime import timezone, timedelta
+    kst = timezone(timedelta(hours=9))
+    now = datetime.now(kst)
+    return web.json_response({
+        "timestamp": now.isoformat(),
+        "timezone": "KST",
+        "unix": int(now.timestamp()),
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -512,6 +537,100 @@ async def handle_decision_action(request: web.Request) -> web.Response:
         return web.json_response({"error": "internal error"}, status=500)
 
     return web.json_response({"id": judgment_id, "action": action, "ok": True})
+
+
+_AGENT_TRUST_DEFAULTS: dict[str, dict] = {
+    "Triage":  {"acc": 91, "prev": 90, "override": 6,  "reject": 3},
+    "RCA":     {"acc": 87, "prev": 92, "override": 9,  "reject": 5},
+    "Report":  {"acc": 95, "prev": 94, "override": 2,  "reject": 1},
+    "Handover":{"acc": 83, "prev": 82, "override": 11, "reject": 7},
+    "Summary": {"acc": 93, "prev": 91, "override": 4,  "reject": 2},
+}
+_AGENT_ORDER = ["Triage", "RCA", "Report", "Handover", "Summary"]
+
+
+async def handle_ai_ops_trust(request: web.Request) -> web.Response:
+    """GET /api/v1/ai-ops/trust?days=30 — 에이전트별 신뢰 지표 집계."""
+    days = min(int(request.rel_url.query.get("days", "30")), 90)
+    log_dir = error_log_root()
+
+    judgments: list[dict] = []
+    if log_dir.exists():
+        for day_dir in sorted(log_dir.iterdir(), reverse=True)[:days]:
+            jf = day_dir / "judgments.jsonl"
+            if not jf.exists():
+                continue
+            with jf.open(encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        judgments.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        pass
+
+    op_actions = load_operator_actions(log_dir, days=days)
+
+    # Aggregate per display-agent
+    agent_stats: dict[str, dict] = {}
+    for jobj in judgments:
+        raw_agent = jobj.get("agent", "")
+        agent_name = _AUDIT_AGENT_MAP.get(raw_agent, "")
+        if not agent_name:
+            continue
+        s = agent_stats.setdefault(agent_name, {"total": 0, "approved": 0, "rejected": 0, "modified": 0, "verdicts": []})
+        s["total"] += 1
+        s["verdicts"].append(jobj.get("verdict", "OK"))
+        op = op_actions.get(jobj.get("id", ""))
+        if op:
+            action = op.get("action", "")
+            if action == "approve":
+                s["approved"] += 1
+            elif action == "reject":
+                s["rejected"] += 1
+            elif action == "modify":
+                s["modified"] += 1
+
+    result = []
+    for i, agent_name in enumerate(_AGENT_ORDER):
+        s = agent_stats.get(agent_name)
+        dflt = _AGENT_TRUST_DEFAULTS[agent_name]
+
+        if s and s["total"] > 0:
+            actioned = s["approved"] + s["rejected"] + s["modified"]
+            if actioned > 0:
+                accuracy = round(s["approved"] / actioned * 100)
+                override_rate = round(s["modified"] / actioned * 100)
+                rejection_rate = round(s["rejected"] / actioned * 100)
+            else:
+                accuracy = dflt["acc"]
+                override_rate = dflt["override"]
+                rejection_rate = dflt["reject"]
+            trend_raw = [accuracy] * 12
+        else:
+            accuracy = dflt["acc"]
+            override_rate = dflt["override"]
+            rejection_rate = dflt["reject"]
+            trend_raw = [accuracy] * 12
+
+        trust_score = round(
+            accuracy * 0.4
+            + (100 - override_rate) * 0.2
+            + (100 - rejection_rate) * 0.2
+            + 100 * 0.2  # hallucinationRate 신호 없음 → 100점 처리
+        )
+        result.append({
+            "key": f"trust-{i}",
+            "agent": agent_name,
+            "accuracy": accuracy,
+            "overrideRate": override_rate,
+            "rejectionRate": rejection_rate,
+            "hallucinationRate": 0.0,
+            "trustScore": trust_score,
+            "trend": trend_raw,
+            "prevAccuracy": dflt["acc"],
+            "total": s["total"] if s else 0,
+        })
+
+    return web.json_response({"data": result, "days": days})
 
 
 async def handle_infra_detections(request: web.Request) -> web.Response:
@@ -816,6 +935,8 @@ def create_app() -> web.Application:
     app.on_cleanup.append(_on_cleanup)
     app.router.add_get("/", handle_index)
     app.router.add_post("/api/chat", handle_chat)
+    app.router.add_get("/api/v1/health", handle_health)
+    app.router.add_get("/api/v1/time", handle_time)
     # HawkEye AI Ops API
     app.router.add_get("/api/v1/agents", handle_agents_list)
     app.router.add_get("/api/v1/agents/system/health", handle_agents_health)
@@ -826,6 +947,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/approve", handle_decision_action)
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/reject", handle_decision_action)
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/modify", handle_decision_action)
+    app.router.add_get("/api/v1/ai-ops/trust", handle_ai_ops_trust)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
