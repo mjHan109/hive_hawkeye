@@ -671,6 +671,92 @@ async def handle_security_events(request: web.Request) -> web.Response:
     return web.json_response({"data": rows, "total": len(rows)})
 
 
+# ---------------------------------------------------------------------------
+# Threat Intel API  (/api/v1/security/threat-intel)
+# CISA KEV + EPSS 데이터 요약 — threat_intel.py 캐시 재사용
+# ---------------------------------------------------------------------------
+def _build_threat_intel_sync() -> dict:
+    """CISA KEV + EPSS 집계. lru_cache 덕에 초회 이후는 즉시 반환."""
+    from web_nat_chat.threat_intel import _load_kev, _load_epss_high, _NET_VENDORS
+    from datetime import date as _date, timedelta as _timedelta
+
+    kev = _load_kev()
+    epss_high = _load_epss_high()   # EPSS ≥ 0.5
+
+    cutoff_90 = (_date.today() - _timedelta(days=90)).isoformat()
+    kev_ids: set[str] = {v["cveID"] for v in kev}
+
+    # 네트워크 장비 벤더 KEV — 최근 90일
+    net_kev = sorted(
+        [
+            v for v in kev
+            if v.get("dateAdded", "") >= cutoff_90
+            and any(nv in v.get("vendorProject", "").lower() for nv in _NET_VENDORS)
+        ],
+        key=lambda x: x.get("dateAdded", ""),
+        reverse=True,
+    )
+
+    net_kev_items = [
+        {
+            "cve": v["cveID"],
+            "vendor": v.get("vendorProject", ""),
+            "product": v.get("product", ""),
+            "added": v.get("dateAdded", ""),
+            "description": v.get("shortDescription", "")[:120],
+            "epss": round(epss_high.get(v["cveID"], 0.0), 3),
+        }
+        for v in net_kev[:10]
+    ]
+
+    # EPSS ≥ 0.7 + KEV 교집합 (가장 위험)
+    high_risk = sorted(
+        [
+            {"cve": cve, "epss": round(score, 3)}
+            for cve, score in epss_high.items()
+            if score >= 0.7 and cve in kev_ids
+        ],
+        key=lambda x: -x["epss"],
+    )[:10]
+
+    # EPSS 파일 업데이트 시각 (헤더 주석에서 파싱)
+    epss_updated = ""
+    try:
+        from pathlib import Path as _Path
+        epss_file = _Path(__file__).resolve().parents[4] / "hawkeye" / "threat-intel" / "reference" / "epss" / "epss_scores.csv"
+        with epss_file.open(encoding="utf-8") as ef:
+            first_line = ef.readline()
+            import re as _re
+            m = _re.search(r"score_date:([\d\-T:Z]+)", first_line)
+            if m:
+                epss_updated = m.group(1)
+    except Exception:
+        pass
+
+    return {
+        "summary": {
+            "kevTotal": len(kev),
+            "networkKev90d": len(net_kev),
+            "highRiskTotal": sum(1 for c in epss_high if c in kev_ids and epss_high[c] >= 0.7),
+            "epssUpdatedAt": epss_updated,
+        },
+        "networkKevRecent": net_kev_items,
+        "highRiskCve": high_risk,
+    }
+
+
+async def handle_threat_intel(request: web.Request) -> web.Response:
+    """GET /api/v1/security/threat-intel — CISA KEV + EPSS 위협 인텔 요약."""
+    import asyncio as _asyncio
+    try:
+        loop = _asyncio.get_event_loop()
+        result = await loop.run_in_executor(None, _build_threat_intel_sync)
+    except Exception:
+        logger.exception("handle_threat_intel: build failed")
+        return web.json_response({"error": "threat intel load failed"}, status=503)
+    return web.json_response(result)
+
+
 # Agent-type baselines: rule-based vs LLM, used when operator feedback is insufficient.
 # Triage = watchdog (rule-based), RCA = hist_analyst (LLM), Report = summarizer (LLM).
 # Handover / Summary: future agents, no log data yet.
@@ -1128,6 +1214,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/modify", handle_decision_action)
     app.router.add_get("/api/v1/ai-ops/trust", handle_ai_ops_trust)
     app.router.add_get("/api/v1/security/events", handle_security_events)
+    app.router.add_get("/api/v1/security/threat-intel", handle_threat_intel)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
