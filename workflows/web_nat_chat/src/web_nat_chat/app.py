@@ -544,6 +544,105 @@ async def handle_decision_action(request: web.Request) -> web.Response:
 
 
 # ---------------------------------------------------------------------------
+# Alarms API  (/api/v1/alarms)
+# NMS EVENT_STATE → AlarmsPage Alarm 인터페이스 형태로 반환
+# ---------------------------------------------------------------------------
+_LEVEL_SEVERITY = {1: "critical", 2: "high", 3: "medium", 4: "low"}
+_TYPE_MAP = {
+    "Network": "infrastructure", "Server": "infrastructure",
+    "Security": "security", "Performance": "performance",
+}
+
+
+def _query_alarms_sync(limit: int) -> list[dict]:
+    from nms_alarm_query.nms_db.session import get_engine
+    from sqlalchemy import text as _text
+    from datetime import datetime, timezone, timedelta
+
+    KST = timezone(timedelta(hours=9))
+    engine = get_engine()
+    sql = _text("""
+        SELECT
+            es.EVENT_ID, es.MCH_ID, es.MCH_IP, es.EVENT_CD, es.EVENT_LEVEL,
+            es.FIRST_OCCUR_DT, es.LAST_OCCUR_DT, es.DEST_NM, es.EVENT_MSG,
+            vm.MCH_NM, vm.MCH_TYPE_NM,
+            ec.CD_NM, ec.CD_NM_EN, ec.CD_DESC_EN,
+            et.TYPE_NM_EN
+        FROM NMC_DB.EVENT_STATE es
+        LEFT JOIN NMS_DB.EVENT_CD_INFO ec ON es.EVENT_CD = ec.CD_ID
+        LEFT JOIN NMS_DB.EVENT_TYPE_INFO et ON ec.TYPE_ID = et.TYPE_ID
+        LEFT JOIN NMS_DB.V_MCH_INFO vm ON es.MCH_ID = vm.MCH_ID
+        WHERE es.EVENT_LEVEL > 0
+        ORDER BY es.EVENT_LEVEL ASC, es.LAST_OCCUR_DT DESC
+        LIMIT :limit
+    """)
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"limit": limit}).fetchall()
+
+    result = []
+    for r in rows:
+        lvl = r[4] or 4
+        sev = _LEVEL_SEVERITY.get(lvl, "low")
+        first_dt = r[5]
+        last_dt = r[6]
+        dest_nm = str(r[7] or "")
+        event_msg = str(r[8] or "")
+        mch_nm = str(r[9] or r[2] or "Unknown")
+        mch_type = str(r[10] or "")
+        cd_nm = str(r[11] or r[3] or "")
+        cd_nm_en = str(r[12] or cd_nm)
+        cd_desc = str(r[13] or "")
+        type_nm_en = str(r[14] or "")
+
+        alarm_type = _TYPE_MAP.get(type_nm_en.split()[0] if type_nm_en else "", "infrastructure")
+
+        first_ts = first_dt.isoformat() if hasattr(first_dt, "isoformat") else str(first_dt or "")
+
+        # duration from first occurrence
+        if first_dt and hasattr(first_dt, "replace"):
+            now_kst = datetime.now(KST).replace(tzinfo=None)
+            diff_min = int((now_kst - first_dt).total_seconds() / 60)
+            dur = f"{diff_min}m" if diff_min < 60 else f"{diff_min // 60}h{diff_min % 60}m"
+        else:
+            dur = ""
+
+        result.append({
+            "id": f"NMS-{r[0]}",
+            "deviceId": str(r[1] or ""),
+            "deviceName": mch_nm,
+            "deviceIp": str(r[2] or ""),
+            "severity": sev,
+            "type": alarm_type,
+            "issue": cd_nm_en or cd_nm,
+            "issueDetail": event_msg or cd_desc,
+            "status": "active",
+            "owner": None,
+            "ownerName": None,
+            "createdAt": first_ts,
+            "duration": dur,
+            "acknowledgedAt": None,
+            "resolvedAt": None,
+            "suppressedBy": None,
+            "relatedCount": 1,
+            "site": dest_nm or mch_nm,
+        })
+    return result
+
+
+async def handle_alarms(request: web.Request) -> web.Response:
+    """GET /api/v1/alarms — NMS 미복구 경보 (AlarmPage 형식)."""
+    import asyncio as _asyncio
+    limit = min(int(request.rel_url.query.get("limit", "200")), 500)
+    try:
+        loop = _asyncio.get_event_loop()
+        rows = await loop.run_in_executor(None, lambda: _query_alarms_sync(limit))
+    except Exception:
+        logger.exception("handle_alarms: DB query failed")
+        return web.json_response({"data": [], "error": "DB unavailable"}, status=503)
+    return web.json_response({"data": rows, "total": len(rows)})
+
+
+# ---------------------------------------------------------------------------
 # Security Events API  (/api/v1/security/events)
 # 10.110.1.104 NMS_DB — VPN 접속 실패(0114) + VPN 터널 다운(0113)
 # ---------------------------------------------------------------------------
@@ -1217,6 +1316,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/reject", handle_decision_action)
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/modify", handle_decision_action)
     app.router.add_get("/api/v1/ai-ops/trust", handle_ai_ops_trust)
+    app.router.add_get("/api/v1/alarms", handle_alarms)
     app.router.add_get("/api/v1/security/events", handle_security_events)
     app.router.add_get("/api/v1/security/threat-intel", handle_threat_intel)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
