@@ -539,6 +539,138 @@ async def handle_decision_action(request: web.Request) -> web.Response:
     return web.json_response({"id": judgment_id, "action": action, "ok": True})
 
 
+# ---------------------------------------------------------------------------
+# Security Events API  (/api/v1/security/events)
+# 10.110.1.104 NMS_DB — VPN 접속 실패(0114) + VPN 터널 다운(0113)
+# ---------------------------------------------------------------------------
+_security_engine = None
+
+
+def _get_security_engine():
+    global _security_engine
+    if _security_engine is None:
+        url = os.environ.get("NMS_SECURITY_DATABASE_URL", "")
+        if not url:
+            return None
+        try:
+            from sqlalchemy import create_engine as _create_engine
+            _security_engine = _create_engine(
+                url.strip().strip("'\""),
+                pool_pre_ping=True,
+                pool_size=2,
+                max_overflow=0,
+                connect_args={"connect_timeout": 5},
+            )
+        except Exception:
+            logger.exception("security engine init failed")
+    return _security_engine
+
+
+def _is_private_ip(ip: str) -> bool:
+    return ip.startswith(("10.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.",
+                          "172.20.", "172.21.", "172.22.", "172.23.", "172.24.", "172.25.",
+                          "172.26.", "172.27.", "172.28.", "172.29.", "172.30.", "172.31."))
+
+
+_SECURITY_LEVEL_SEV = {1: "critical", 2: "high", 3: "medium", 4: "low"}
+_SECURITY_CD_META = {
+    "0114": {
+        "title": "VPN Login Failure",
+        "titleKo": "VPN 로그인 실패",
+        "titleKo_ext": "VPN 무차별 접속 시도",
+        "title_ext": "VPN Brute Force Attempt",
+        "killChain": "initial",
+    },
+    "0113": {
+        "title": "VPN Tunnel Down",
+        "titleKo": "VPN 터널 다운",
+        "killChain": None,
+    },
+}
+
+
+def _query_security_events_sync(engine, days: int, limit: int) -> list[dict]:
+    from sqlalchemy import text as _text
+    with engine.connect() as conn:
+        rows = conn.execute(_text("""
+            SELECT h.EVENT_ID, h.EVENT_CD, c.CD_NM, c.CD_NM_EN,
+                   h.EVENT_LEVEL, h.MCH_IP, h.DEST_NM,
+                   h.EVENT_MSG, h.MODULE_NM, h.OCCUR_DT, h.FIRST_OCCUR_DT
+            FROM EVENT_HIST h
+            JOIN EVENT_CD_INFO c ON h.EVENT_CD = c.CD_ID
+            WHERE h.EVENT_CD IN ('0113', '0114')
+              AND h.EVENT_LEVEL > 0
+              AND h.OCCUR_DT >= DATE_SUB(NOW(), INTERVAL :days DAY)
+            ORDER BY h.OCCUR_DT DESC
+            LIMIT :limit
+        """), {"days": days, "limit": limit}).fetchall()
+
+    result = []
+    for r in rows:
+        cd = str(r[1])
+        meta = _SECURITY_CD_META.get(cd, {"title": str(r[3] or r[2]), "titleKo": str(r[2]), "killChain": None})
+        lvl = r[4] or 4
+        mch_ip = str(r[5] or "")
+        dest_nm = str(r[6] or mch_ip)
+        is_ext = bool(mch_ip) and not _is_private_ip(mch_ip)
+
+        if cd == "0114" and is_ext:
+            title = meta.get("title_ext", meta["title"])
+            title_ko = meta.get("titleKo_ext", meta["titleKo"])
+            severity = "high"
+        elif cd == "0114":
+            title = meta["title"]
+            title_ko = meta["titleKo"]
+            severity = "medium"
+        else:
+            title = meta["title"]
+            title_ko = meta["titleKo"]
+            severity = _SECURITY_LEVEL_SEV.get(lvl, "medium")
+
+        occur_dt = r[9]
+        ts = occur_dt.isoformat() if hasattr(occur_dt, "isoformat") else str(occur_dt or "")
+
+        result.append({
+            "id": f"VPN-{r[0]}",
+            "severity": severity,
+            "detectionType": "RULE",
+            "title": title,
+            "titleKo": title_ko,
+            "source": "NC_VPN",
+            "asset": dest_nm if dest_nm != mch_ip else (mch_ip or "VPN-GW"),
+            "assetIp": mch_ip,
+            "status": "new",
+            "createdAt": ts,
+            "mtta": "",
+            "signals": 1,
+            "confidence": 90,
+            "killChainStage": meta.get("killChain") or None,
+        })
+    return result
+
+
+async def handle_security_events(request: web.Request) -> web.Response:
+    """GET /api/v1/security/events — NMS 보안 이벤트 (10.110.1.104)."""
+    import asyncio as _asyncio
+    engine = _get_security_engine()
+    if engine is None:
+        return web.json_response({"data": [], "error": "NMS_SECURITY_DATABASE_URL not configured"}, status=503)
+
+    days = min(int(request.rel_url.query.get("days", "7")), 90)
+    limit = min(int(request.rel_url.query.get("limit", "200")), 500)
+
+    try:
+        loop = _asyncio.get_event_loop()
+        rows = await loop.run_in_executor(
+            None, lambda: _query_security_events_sync(engine, days, limit)
+        )
+    except Exception:
+        logger.exception("handle_security_events: query failed")
+        return web.json_response({"data": [], "error": "DB query failed"}, status=503)
+
+    return web.json_response({"data": rows, "total": len(rows)})
+
+
 _AGENT_TRUST_DEFAULTS: dict[str, dict] = {
     "Triage":  {"acc": 91, "prev": 90, "override": 6,  "reject": 3},
     "RCA":     {"acc": 87, "prev": 92, "override": 9,  "reject": 5},
@@ -948,6 +1080,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/reject", handle_decision_action)
     app.router.add_post("/api/v1/ai-ops/decisions/{id}/modify", handle_decision_action)
     app.router.add_get("/api/v1/ai-ops/trust", handle_ai_ops_trust)
+    app.router.add_get("/api/v1/security/events", handle_security_events)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
