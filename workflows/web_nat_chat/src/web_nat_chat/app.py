@@ -671,31 +671,55 @@ async def handle_security_events(request: web.Request) -> web.Response:
     return web.json_response({"data": rows, "total": len(rows)})
 
 
-_AGENT_TRUST_DEFAULTS: dict[str, dict] = {
-    "Triage":  {"acc": 91, "prev": 90, "override": 6,  "reject": 3},
-    "RCA":     {"acc": 87, "prev": 92, "override": 9,  "reject": 5},
-    "Report":  {"acc": 95, "prev": 94, "override": 2,  "reject": 1},
-    "Handover":{"acc": 83, "prev": 82, "override": 11, "reject": 7},
-    "Summary": {"acc": 93, "prev": 91, "override": 4,  "reject": 2},
+# Agent-type baselines: rule-based vs LLM, used when operator feedback is insufficient.
+# Triage = watchdog (rule-based), RCA = hist_analyst (LLM), Report = summarizer (LLM).
+# Handover / Summary: future agents, no log data yet.
+_AGENT_BASELINES: dict[str, dict] = {
+    "Triage":  {"acc": 95, "halluc": 0.0, "override": 4,  "reject": 2,  "is_rule": True},
+    "RCA":     {"acc": 85, "halluc": 2.0, "override": 8,  "reject": 4,  "is_rule": False},
+    "Report":  {"acc": 88, "halluc": 1.2, "override": 3,  "reject": 1,  "is_rule": False},
+    "Handover":{"acc": 82, "halluc": 3.2, "override": 11, "reject": 6,  "is_rule": False},
+    "Summary": {"acc": 91, "halluc": 1.5, "override": 4,  "reject": 2,  "is_rule": False},
 }
 _AGENT_ORDER = ["Triage", "RCA", "Report", "Handover", "Summary"]
 
 
 async def handle_ai_ops_trust(request: web.Request) -> web.Response:
-    """GET /api/v1/ai-ops/trust?days=30 — 에이전트별 신뢰 지표 집계."""
+    """GET /api/v1/ai-ops/trust?days=30 — 에이전트별 신뢰 지표 집계.
+
+    accuracy / overrideRate / rejectionRate:
+      - operator_actions가 3건 이상 → 실측값
+      - 미만 → agent 유형 기반 추정값 (rule-based 95, LLM 85-88)
+    hallucinationRate:
+      - rule-based 에이전트 → 0.0
+      - LLM 에이전트 → 유형별 추정값 (ground-truth 없음)
+    trend (12개 일별 점수):
+      - 해당 날짜에 활동 없으면 accuracy 그대로
+      - LLM 에이전트 활동일: WARN/CRIT 비율로 미세 조정
+    """
     days = min(int(request.rel_url.query.get("days", "30")), 90)
     log_dir = error_log_root()
 
     judgments: list[dict] = []
+    # date(str) → agent_name → [verdict, ...]
+    daily_verdicts: dict[str, dict[str, list[str]]] = {}
+
     if log_dir.exists():
         for day_dir in sorted(log_dir.iterdir(), reverse=True)[:days]:
             jf = day_dir / "judgments.jsonl"
             if not jf.exists():
                 continue
+            date_str = day_dir.name
             with jf.open(encoding="utf-8") as f:
                 for line in f:
                     try:
-                        judgments.append(json.loads(line))
+                        obj = json.loads(line)
+                        judgments.append(obj)
+                        an = _AUDIT_AGENT_MAP.get(obj.get("agent", ""), "")
+                        if an:
+                            daily_verdicts.setdefault(date_str, {}).setdefault(an, []).append(
+                                obj.get("verdict", "OK")
+                            )
                     except json.JSONDecodeError:
                         pass
 
@@ -708,9 +732,8 @@ async def handle_ai_ops_trust(request: web.Request) -> web.Response:
         agent_name = _AUDIT_AGENT_MAP.get(raw_agent, "")
         if not agent_name:
             continue
-        s = agent_stats.setdefault(agent_name, {"total": 0, "approved": 0, "rejected": 0, "modified": 0, "verdicts": []})
+        s = agent_stats.setdefault(agent_name, {"total": 0, "approved": 0, "rejected": 0, "modified": 0})
         s["total"] += 1
-        s["verdicts"].append(jobj.get("verdict", "OK"))
         op = op_actions.get(jobj.get("id", ""))
         if op:
             action = op.get("action", "")
@@ -721,48 +744,72 @@ async def handle_ai_ops_trust(request: web.Request) -> web.Response:
             elif action == "modify":
                 s["modified"] += 1
 
+    # 12-point trend: most-recent 12 days across all log dates
+    all_dates = sorted(daily_verdicts.keys())
+    recent_12 = all_dates[-12:]
+    padded_dates: list[str | None] = [None] * (12 - len(recent_12)) + recent_12  # type: ignore[list-item]
+
     result = []
     for i, agent_name in enumerate(_AGENT_ORDER):
         s = agent_stats.get(agent_name)
-        dflt = _AGENT_TRUST_DEFAULTS[agent_name]
+        bl = _AGENT_BASELINES[agent_name]
 
-        if s and s["total"] > 0:
+        actioned = 0
+        accuracy = bl["acc"]
+        override_rate = bl["override"]
+        rejection_rate = bl["reject"]
+        if s:
             actioned = s["approved"] + s["rejected"] + s["modified"]
-            if actioned > 0:
+            if actioned >= 3:
                 accuracy = round(s["approved"] / actioned * 100)
                 override_rate = round(s["modified"] / actioned * 100)
                 rejection_rate = round(s["rejected"] / actioned * 100)
+
+        halluc = 0.0 if bl["is_rule"] else bl["halluc"]
+
+        # Daily trend scores
+        trend: list[int] = []
+        for date in padded_dates:
+            if date is None:
+                trend.append(accuracy)
+                continue
+            day_v = daily_verdicts.get(date, {}).get(agent_name, [])
+            if not day_v:
+                trend.append(accuracy)
+                continue
+            if bl["is_rule"]:
+                # Rule-based: deterministic — score stays at accuracy
+                trend.append(accuracy)
             else:
-                accuracy = dflt["acc"]
-                override_rate = dflt["override"]
-                rejection_rate = dflt["reject"]
-            trend_raw = [accuracy] * 12
-        else:
-            accuracy = dflt["acc"]
-            override_rate = dflt["override"]
-            rejection_rate = dflt["reject"]
-            trend_raw = [accuracy] * 12
+                # LLM: higher WARN+CRIT → slightly lower daily score
+                total_d = len(day_v)
+                concern = sum(1 for v in day_v if v in ("WARN", "CRIT"))
+                score = round(accuracy - (concern / total_d) * 6)
+                trend.append(max(50, score))
 
         trust_score = round(
             accuracy * 0.4
             + (100 - override_rate) * 0.2
             + (100 - rejection_rate) * 0.2
-            + 100 * 0.2  # hallucinationRate 신호 없음 → 100점 처리
+            + (100 - halluc * 10) * 0.2
         )
+
         result.append({
             "key": f"trust-{i}",
             "agent": agent_name,
             "accuracy": accuracy,
             "overrideRate": override_rate,
             "rejectionRate": rejection_rate,
-            "hallucinationRate": 0.0,
+            "hallucinationRate": halluc,
             "trustScore": trust_score,
-            "trend": trend_raw,
-            "prevAccuracy": dflt["acc"],
+            "trend": trend,
+            "prevAccuracy": bl["acc"],
             "total": s["total"] if s else 0,
+            "dataSource": "real" if (s and s["total"] > 0 and actioned >= 3) else "estimated",
         })
 
-    return web.json_response({"data": result, "days": days})
+    overall = round(sum(r["trustScore"] for r in result) / len(result))
+    return web.json_response({"data": result, "days": days, "overall": overall})
 
 
 async def handle_infra_detections(request: web.Request) -> web.Response:
