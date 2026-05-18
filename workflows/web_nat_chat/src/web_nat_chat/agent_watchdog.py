@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timezone, timedelta
 
 from web_nat_chat.judgment_logger import log_judgment
+from web_nat_chat.threat_intel import enrich_alarm
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,31 @@ async def _poll_once(loop: asyncio.AbstractEventLoop) -> None:
         summary = "정상: 활성 경보 없음"
 
     change_detail = f"신규 {len(new_keys)}건 추가, {len(resolved_keys)}건 복구 (active {len(current_keys)}건)"
+    threat_ctx = enrich_alarm(verdict, rows, issues)
+
+    activity: list[dict] = [
+        {
+            "step": "collect",
+            "timestamp": now_str,
+            "detail": f"NMS DB 조회: active alarms {len(rows)}건",
+            "durationMs": poll_ms,
+        },
+        {
+            "step": "pass1",
+            "timestamp": now_str,
+            "detail": f"규칙 판정: {verdict} — {change_detail}",
+            "durationMs": 0,
+        },
+    ]
+    if threat_ctx:
+        pattern = threat_ctx.get("pattern") or "background"
+        kev_cnt = threat_ctx.get("relevant_kev_count", 0)
+        activity.append({
+            "step": "threat_enrich",
+            "timestamp": now_str,
+            "detail": f"위협 컨텍스트: pattern={pattern}, KEV {kev_cnt}건",
+            "durationMs": 0,
+        })
 
     log_judgment(
         agent="watchdog",
@@ -124,20 +150,8 @@ async def _poll_once(loop: asyncio.AbstractEventLoop) -> None:
         pass_num=1,
         issues=issues,
         data_snapshot=_build_snapshot(rows),
-        activity=[
-            {
-                "step": "collect",
-                "timestamp": now_str,
-                "detail": f"NMS DB 조회: active alarms {len(rows)}건",
-                "durationMs": poll_ms,
-            },
-            {
-                "step": "pass1",
-                "timestamp": now_str,
-                "detail": f"규칙 판정: {verdict} — {change_detail}",
-                "durationMs": 0,
-            },
-        ],
+        activity=activity,
+        threat_context=threat_ctx,
     )
     logger.info("watchdog: verdict=%s %s", verdict, change_detail)
 

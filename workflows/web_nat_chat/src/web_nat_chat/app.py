@@ -332,7 +332,7 @@ async def handle_agents_results(request: web.Request) -> web.Response:
     limit = int(request.rel_url.query.get("limit", "50"))
     log_dir = error_log_root()
     results: list[dict] = []
-    # 최근 7일치 JSONL 에서 agent_result 타입 항목만 수집
+    # 최근 7일치 JSONL 전체 수집 후 dedup → limit 적용 (dedup 전 limit 적용 시 누락 방지)
     for day_dir in sorted(log_dir.iterdir(), reverse=True)[:7] if log_dir.exists() else []:
         jf = day_dir / "judgments.jsonl"
         if not jf.exists():
@@ -340,28 +340,32 @@ async def handle_agents_results(request: web.Request) -> web.Response:
         with jf.open(encoding="utf-8") as f:
             for line in f:
                 try:
-                    obj = json.loads(line)
-                    results.append(obj)
-                    if len(results) >= limit:
-                        break
+                    results.append(json.loads(line))
                 except json.JSONDecodeError:
                     pass
-        if len(results) >= limit:
-            break
-    results.sort(key=lambda r: r.get("timestamp", ""))
-    # 연속된 동일 상태(agent+verdict+affectedDevices) 중복 제거 — 최신 행만 유지
-    deduped: list[dict] = []
+    results.sort(key=lambda r: r.get("timestamp", ""), reverse=True)
+    # 동일 hash → 최신 1건만 유지, repeatCount 기록 (연속 동일상태 압축)
+    seen_hash: dict[str, dict] = {}
     for r in results:
-        if deduped:
-            prev = deduped[-1]
-            if (prev.get("agent") == r.get("agent")
-                    and prev.get("verdict") == r.get("verdict")
-                    and frozenset(prev.get("affectedDevices") or []) == frozenset(r.get("affectedDevices") or [])):
-                deduped[-1] = r
-                continue
-        deduped.append(r)
-    deduped.sort(key=lambda r: r.get("timestamp", ""), reverse=True)
-    return web.json_response({"data": deduped})
+        h = r.get("hash", r.get("id", ""))
+        if h in seen_hash:
+            seen_hash[h]["repeatCount"] = seen_hash[h].get("repeatCount", 1) + 1
+        else:
+            entry = dict(r)
+            entry["repeatCount"] = 1
+            seen_hash[h] = entry
+    # 에이전트별 최근 N건씩 균등 배분 후 시간순 병합 — limit 초과 시 최신 limit 건 반환
+    per_agent: dict[str, list[dict]] = {}
+    for entry in seen_hash.values():
+        ag = entry.get("agent", "unknown")
+        per_agent.setdefault(ag, []).append(entry)
+    per_agent_limit = max(limit // max(len(per_agent), 1), 5)
+    merged: list[dict] = []
+    for entries in per_agent.values():
+        entries.sort(key=lambda r: r.get("timestamp", ""), reverse=True)
+        merged.extend(entries[:per_agent_limit])
+    merged.sort(key=lambda r: r.get("timestamp", ""), reverse=True)
+    return web.json_response({"data": merged[:limit]})
 
 
 async def handle_agents_recent(request: web.Request) -> web.Response:
