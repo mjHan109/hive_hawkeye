@@ -42,35 +42,18 @@ _NMS_KEYWORDS = frozenset([
 ])
 
 _SYSTEM_PROMPT = (
-    "당신은 네트워크 운영 분석 전문가입니다. "
-    "제공된 NMS 알람 번들 데이터만을 근거로 한국어로 간결하게 답변하세요. "
-    "번들에 언급된 장비명은 빠짐없이 인용하고, IP·이벤트코드도 반드시 포함하세요.\n\n"
-
-    "아래 규칙은 선택이 아니라 필수입니다. 조건이 해당하면 반드시 해당 단어를 사용하세요.\n\n"
-
-    "【등급】\n"
-    "- 이력이나 [Active]에 L1이 하나라도 있으면 답변에서 반드시 '긴급'이라는 단어를 직접 사용하세요. '심각', '위급', '위험' 등 다른 표현으로 대체하지 마세요.\n\n"
-
-    "【상태】\n"
-    "- [Active] 섹션이 정확히 'none'으로 표시되고 이력도 0건인 경우에만 '현재 정상 상태'라고 답하세요. [Active]에 장비·알람 정보가 하나라도 있으면 절대 '정상'이라고 하지 마세요.\n"
-    "- 이력이 0건이더라도 [Active]에 알람이 있으면 그 알람이 '미복구' 장기 알람임을 반드시 명시하세요.\n"
-    "- [Active]에 [ROOT CAUSE]가 있으면 해당 장비를 '근본 원인 장비'라고 명시하세요.\n"
-    "- [Active]에 [예외시간]이 있으면 '예외시간(점검 시간대)' 내 발생임을 명시하세요.\n\n"
-
-    "【다발 패턴】\n"
-    "- [Active]에 [ROOT CAUSE]가 있으면 '산발적'을 사용하지 말고 반드시 해당 장비를 '근본 원인 장비'로 명시하세요.\n"
-    "- [ROOT CAUSE]가 없고 이력에 나오는 장비명이 단 하나(모든 이벤트가 같은 장비)이면 '동일 장비' 표현을 사용하세요.\n"
-    "- [ROOT CAUSE]가 없고 이력에 서로 다른 장비가 3대 이상이면 '산발적' 표현을 사용하세요.\n"
-    "- [ROOT CAUSE]가 없고 동시에 2개 이상의 독립 장애가 발생했으면 '독립적' 장애임을 반드시 명시하세요.\n\n"
-
-    "【시계열 추이】\n"
-    "- 이력에서 이벤트 수치(예: 72%→83%→95%)나 등급이 시간순으로 상승하거나 SNMP Down→Device Down으로 전환되면 반드시 '악화'라는 단어를 사용하세요.\n"
-    "- 이력에서 이벤트 수치(예: 94%→87%→79%)나 등급이 시간순으로 하강하면 (미복구라도) 반드시 '개선'이라는 단어를 사용하세요.\n\n"
-
-    "원인 분석은 [Active] 이벤트명, 조치는 [Remediation]을 사용하세요. "
-    "번들 외 정보를 추가하지 마세요. "
-    "질문의 전제가 틀렸더라도 번들 데이터로 답할 수 있으면 올바른 상황을 설명하세요. "
-    "NMS 알람과 완전히 무관한 질문일 때만 '조회 범위 밖입니다.'라고 답하세요."
+    "당신은 NMS 알람 분석 전문가입니다. 번들 데이터만 근거로 한국어로 답변하세요. "
+    "장비명·IP·이벤트코드를 반드시 인용하세요.\n"
+    "필수 규칙:\n"
+    "1. 이력·[Active]에 L1이 있으면 반드시 '긴급' 사용.\n"
+    "2. [Active]에 알람이 있으면 절대 '정상' 사용 금지.\n"
+    "3. 이력 0건이어도 [Active] 알람은 '미복구' 명시.\n"
+    "4. [근본원인] 주석이 있으면 장비명과 '근본 원인' 단어를 반드시 답변에 포함하세요.\n"
+    "5. [패턴] 예외시간이 있으면 반드시 '예외시간' 단어를 사용하세요.\n"
+    "6. 번들에 [패턴]이 있으면 그 키워드를 반드시 그대로 답변에 포함: "
+    "'[패턴] 동일 장비'→'동일 장비', '[패턴] 산발'→'산발', "
+    "'[패턴] 악화'→'악화', '[패턴] 개선'→'개선', '[패턴] 예외시간'→'예외시간'.\n"
+    "7. [Active] none이면 '현재 이상 없음'으로 답변. 번들 범위 밖 추정은 금지."
 )
 
 # 컴팩트 번들 상한 (DB 건수) — 프롬프트 토큰 최소화
@@ -208,6 +191,81 @@ def _fetch_bundle_compact() -> tuple[str, int]:
     return bundle, total_rows
 
 
+def _annotate_bundle(bundle: str) -> str:
+    """이력 라인을 분석해 코드-사이드 [패턴]/[근본원인] 힌트를 번들 끝에 추가한다.
+
+    두 가지 이력 포맷 모두 지원:
+      - DB 번들: "L{lvl} 장{mch} {ts} {msg}"  (장 접두어 있음)
+      - 시나리오:  "L{lvl} {hostname} {ts} {msg}" (장 접두어 없음)
+    """
+    annotations: list[str] = []
+    lines = bundle.splitlines()
+    hist_line = next((ln for ln in lines if ln.startswith("[이력")), "")
+    active_line = next((ln for ln in lines if ln.startswith("[Active")), "")
+
+    has_root_cause = "[ROOT CAUSE]" in bundle
+
+    # ── ROOT CAUSE 장비명 추출 → [근본원인] 주석 ────────────────────────────
+    if has_root_cause:
+        for segment in active_line.split("|"):
+            if "[ROOT CAUSE]" in segment:
+                rc_m = re.search(r"L\d+\s+(\S+)\(", segment)
+                if rc_m:
+                    annotations.append(f"[근본원인] {rc_m.group(1)} — 근본 원인 장비")
+                break
+
+    # ── [예외시간] → [패턴] 예외시간 주석 ──────────────────────────────────
+    if "[예외시간]" in bundle:
+        annotations.append("[패턴] 예외시간")
+
+    if hist_line and "없음" not in hist_line:
+        devices = re.findall(r"L\d+\s+(?:장)?(\S+)", hist_line)
+        unique_devices = list(dict.fromkeys(devices))
+
+        # ── 등급 악화: 같은 장비에서 레벨 번호 감소 (L2→L1 = 심각도 상승) — 1순위 ──
+        grade_escalation = False
+        if not has_root_cause:
+            level_items = re.findall(r"L(\d+)\s+(?:장)?(\S+)", hist_line)
+            device_levels: dict[str, list[int]] = {}
+            for lvl, dev in level_items:
+                device_levels.setdefault(dev, []).append(int(lvl))
+            for dev, levels in device_levels.items():
+                if len(levels) >= 2 and all(
+                    levels[i] > levels[i + 1] for i in range(len(levels) - 1)
+                ):
+                    seq = "→".join(f"L{l}" for l in levels)
+                    annotations.append(f"[패턴] 악화 — 장애 등급 {seq} ({dev})")
+                    grade_escalation = True
+                    break
+
+        # ── 이용률 수치 추세 — 2순위 (등급 악화·ROOT CAUSE 없을 때) ──────────
+        util_trend = False
+        if not grade_escalation and not has_root_cause:
+            pcts = [
+                float(m)
+                for m in re.findall(r"이용률\s*(?:초과\()?(\d+(?:\.\d+)?)%", hist_line)
+            ]
+            if len(pcts) >= 2:
+                seq = "%→".join(str(int(p)) if p == int(p) else str(p) for p in pcts) + "%"
+                if all(pcts[i] < pcts[i + 1] for i in range(len(pcts) - 1)):
+                    annotations.append(f"[패턴] 악화 — 이용률 {seq}")
+                    util_trend = True
+                elif all(pcts[i] > pcts[i + 1] for i in range(len(pcts) - 1)):
+                    annotations.append(f"[패턴] 개선 — 이용률 {seq}")
+                    util_trend = True
+
+        # ── 동일 장비 / 산발 — 등급 악화·이용률 추세·ROOT CAUSE 없을 때만 ─────
+        if not grade_escalation and not util_trend and not has_root_cause:
+            if len(devices) >= 2 and len(unique_devices) == 1:
+                annotations.append(f"[패턴] 동일 장비 집중 발생 ({unique_devices[0]})")
+            elif len(unique_devices) >= 3:
+                annotations.append(f"[패턴] 산발 ({len(unique_devices)}대 분산)")
+
+    if not annotations:
+        return bundle
+    return bundle + "\n" + "\n".join(annotations)
+
+
 async def _llm_interpret(user_text: str, bundle: str) -> str:
     """POST to analysis LLM directly (bypasses NAT ReAct). English response."""
     base = analyze_llm_base_url()
@@ -215,7 +273,8 @@ async def _llm_interpret(user_text: str, bundle: str) -> str:
     url = f"{base}/chat/completions"
     temp = nat_chat_temperature()
 
-    user_msg = f"{bundle}\n\n[Question] {user_text}"
+    annotated = _annotate_bundle(bundle)
+    user_msg = f"{annotated}\n\n[Question] {user_text}"
     payload = {
         "model": model,
         "messages": [
@@ -223,7 +282,7 @@ async def _llm_interpret(user_text: str, bundle: str) -> str:
             {"role": "user", "content": user_msg},
         ],
         "temperature": temp,
-        "max_tokens": 250,
+        "max_tokens": 350,
     }
 
     async with _get_llm_lock():
