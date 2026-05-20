@@ -29,7 +29,7 @@ from web_nat_chat.fast_path import (
 )
 from web_nat_chat.agent_watchdog import run_watchdog
 from web_nat_chat.agent_hist_analyst import run_hist_analyst
-from web_nat_chat.interpret import try_interpret_tier
+from web_nat_chat.interpret import generate_alarm_message, try_interpret_tier
 from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
 from web_nat_chat.judgment_logger import log_operator_action, load_operator_actions, _ID_RE
 from web_nat_chat.phi3_router import phi3_route
@@ -1278,6 +1278,66 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         )
 
 
+# ---------------------------------------------------------------------------
+# NC_NOTI Webhook  (POST /api/v1/webhook/alarm)
+# NC_NOTI calls this endpoint to get AI-generated SMS/mail body text.
+# Known limit: NC_NOTI client timeout is 2–3 s; EXAONE CPU inference takes
+# 90–300 s.  This stub is for integration testing only — production requires
+# an async queue with immediate ack + push-back mechanism.
+# ---------------------------------------------------------------------------
+_HIST_GB_LABEL = {1: "발생", 2: "변경", 3: "복구"}
+_LEVEL_LABEL = {1: "긴급(L1)", 2: "높음(L2)", 3: "보통(L3)", 4: "낮음(L4)"}
+
+
+async def handle_webhook_alarm(request: web.Request) -> web.Response:
+    """POST /api/v1/webhook/alarm — NC_NOTI 알람 이벤트 → AI 문자/메일 본문 생성."""
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "JSON 본문이 필요합니다."}, status=400)
+
+    machine_name = str(body.get("machine_name") or "")
+    machine_ip = str(body.get("machine_ip") or "")
+    machine_group = str(body.get("machine_group") or "")
+    machine_type = str(body.get("machine_type") or "")
+    event_name = str(body.get("event_name") or "")
+    event_message = str(body.get("event_message") or "")
+    event_code = str(body.get("event_code") or "")
+    event_level = int(body.get("event_level") or 0)
+    hist_gb = int(body.get("hist_gb") or 1)
+    occur_time = str(body.get("occur_time") or "")
+    msg_length_limit = int(body.get("msg_length_limit") or 0)
+    template_message = str(body.get("template_message") or "")
+
+    status_text = _HIST_GB_LABEL.get(hist_gb, "발생")
+    level_label = _LEVEL_LABEL.get(event_level, f"L{event_level}")
+
+    bundle_lines = [f"[알람{status_text}] {occur_time}", f"장비: {machine_name} ({machine_ip})"]
+    if machine_group:
+        bundle_lines.append(f"그룹: {machine_group} / 타입: {machine_type}")
+    bundle_lines.append(f"이벤트: {event_name} (코드:{event_code}) {level_label}")
+    if event_message:
+        bundle_lines.append(f"메시지: {event_message[:120]}")
+    bundle = "\n".join(bundle_lines)
+
+    try:
+        message = await generate_alarm_message(bundle, msg_length_limit)
+    except Exception:
+        logger.exception("webhook_alarm: LLM failed — using template_message")
+        fallback = template_message or f"[{status_text}] {machine_name} {event_name}"
+        return web.json_response({
+            "message": fallback,
+            "fallback_used": True,
+            "meta": {"byte_length_utf8": len(fallback.encode("utf-8"))},
+        })
+
+    return web.json_response({
+        "message": message,
+        "fallback_used": False,
+        "meta": {"byte_length_utf8": len(message.encode("utf-8"))},
+    })
+
+
 async def _on_startup(app: web.Application) -> None:
     import asyncio as _asyncio
     ttl = interpret_cache_ttl()
@@ -1320,6 +1380,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/v1/security/events", handle_security_events)
     app.router.add_get("/api/v1/security/threat-intel", handle_threat_intel)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
+    app.router.add_post("/api/v1/webhook/alarm", handle_webhook_alarm)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
     app.router.add_static("/js", STATIC_DIR / "js", name="static_js")

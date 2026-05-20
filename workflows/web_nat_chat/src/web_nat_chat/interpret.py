@@ -266,6 +266,40 @@ def _annotate_bundle(bundle: str) -> str:
     return bundle + "\n" + "\n".join(annotations)
 
 
+_SMS_SYSTEM_PROMPT = (
+    "당신은 NMS 알람 담당자에게 전송하는 문자메시지 작성 전문가입니다. "
+    "마크다운 없이 한국어로 핵심만 간결하게 작성하세요. "
+    "장비명, 이벤트명, 발생/변경/복구 상태를 반드시 포함하세요."
+)
+
+
+async def generate_alarm_message(bundle: str, msg_length_limit: int = 0) -> str:
+    """NC_NOTI 알람 이벤트 번들 → SMS/메일 본문 문자열 생성."""
+    base = analyze_llm_base_url()
+    model = analyze_llm_model_name()
+    url = f"{base}/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": _SMS_SYSTEM_PROMPT},
+            {"role": "user", "content": bundle},
+        ],
+        "temperature": 0,
+        "max_tokens": 80,
+    }
+    async with _get_llm_lock():
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
+    text = body["choices"][0]["message"]["content"].strip()
+    if msg_length_limit > 0:
+        encoded = text.encode("utf-8")
+        if len(encoded) > msg_length_limit:
+            text = encoded[:msg_length_limit].decode("utf-8", errors="ignore").strip()
+    return text
+
+
 async def _llm_interpret(user_text: str, bundle: str) -> str:
     """POST to analysis LLM directly (bypasses NAT ReAct). English response."""
     base = analyze_llm_base_url()
