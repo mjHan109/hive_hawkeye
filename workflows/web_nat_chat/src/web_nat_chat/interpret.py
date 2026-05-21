@@ -267,9 +267,11 @@ def _annotate_bundle(bundle: str) -> str:
 
 
 _SMS_SYSTEM_PROMPT = (
-    "당신은 NMS 알람 담당자에게 전송하는 문자메시지 작성 전문가입니다. "
-    "마크다운 없이 한국어로 핵심만 간결하게 작성하세요. "
-    "장비명, 이벤트명, 발생/변경/복구 상태를 반드시 포함하세요."
+    "당신은 NMS 알람 SMS 문자메시지 작성 전문가입니다. "
+    "규칙: ①별표·샵·대시 등 마크다운 기호 사용 절대 금지. "
+    "②한 문장 또는 두 문장 이내. "
+    "③장비명, 이벤트명, 발생/변경/복구 상태 반드시 포함. "
+    "예시: 'IDC_CORE_RTR_1(10.1.1.1) CPU이용률초과 발생. 긴급 조치 필요.'"
 )
 
 
@@ -285,7 +287,7 @@ async def generate_alarm_message(bundle: str, msg_length_limit: int = 0) -> str:
             {"role": "user", "content": bundle},
         ],
         "temperature": 0,
-        "max_tokens": 80,
+        "max_tokens": 120,
     }
     async with _get_llm_lock():
         async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
@@ -293,6 +295,8 @@ async def generate_alarm_message(bundle: str, msg_length_limit: int = 0) -> str:
             resp.raise_for_status()
             body = resp.json()
     text = body["choices"][0]["message"]["content"].strip()
+    # 마크다운 기호 제거 (모델이 규칙을 무시할 경우 방어)
+    text = re.sub(r"[*#`]", "", text).strip()
     if msg_length_limit > 0:
         encoded = text.encode("utf-8")
         if len(encoded) > msg_length_limit:

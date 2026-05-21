@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import json
 import logging
 import os
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -1285,6 +1287,67 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
 # 90–300 s.  This stub is for integration testing only — production requires
 # an async queue with immediate ack + push-back mechanism.
 # ---------------------------------------------------------------------------
+# --- async job store ---------------------------------------------------------
+_webhook_jobs: dict[str, dict] = {}       # job_id → {status, message, ...}
+_webhook_job_queue: asyncio.Queue | None = None
+_WEBHOOK_JOB_TTL = 3600                   # 1 hour retention
+
+
+def _get_webhook_queue() -> asyncio.Queue:
+    global _webhook_job_queue
+    if _webhook_job_queue is None:
+        _webhook_job_queue = asyncio.Queue()
+    return _webhook_job_queue
+
+
+def _evict_old_jobs() -> None:
+    now = time.time()
+    stale = [k for k, v in list(_webhook_jobs.items()) if now - v.get("created_at", 0) > _WEBHOOK_JOB_TTL]
+    for k in stale:
+        del _webhook_jobs[k]
+
+
+async def _webhook_job_worker() -> None:
+    """Background coroutine: dequeue alarm jobs → LLM → store result → optional callback."""
+    q = _get_webhook_queue()
+    while True:
+        item = await q.get()
+        job_id: str = item["job_id"]
+        bundle: str = item["bundle"]
+        msg_length_limit: int = item["msg_length_limit"]
+        template_message: str = item["template_message"]
+        callback_url: str = item.get("callback_url", "")
+
+        try:
+            message = await generate_alarm_message(bundle, msg_length_limit)
+            fallback_used = False
+        except Exception:
+            logger.exception("webhook worker: LLM failed job_id=%s", job_id)
+            message = template_message or "[알람] 처리 실패"
+            fallback_used = True
+
+        result: dict = {
+            "status": "done",
+            "message": message,
+            "fallback_used": fallback_used,
+            "meta": {"byte_length_utf8": len(message.encode("utf-8"))},
+            "created_at": _webhook_jobs.get(job_id, {}).get("created_at", time.time()),
+        }
+        _webhook_jobs[job_id] = result
+        logger.info("webhook worker done: job_id=%s fallback=%s", job_id, fallback_used)
+
+        if callback_url:
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+                    await client.post(callback_url, json={"job_id": job_id, **result})
+                logger.info("webhook callback ok: job_id=%s url=%s", job_id, callback_url)
+            except Exception:
+                logger.warning("webhook callback failed: job_id=%s url=%s", job_id, callback_url)
+
+        q.task_done()
+
+
+# -----------------------------------------------------------------------------
 _HIST_GB_LABEL = {1: "발생", 2: "변경", 3: "복구"}
 _LEVEL_LABEL = {1: "긴급(L1)", 2: "높음(L2)", 3: "보통(L3)", 4: "낮음(L4)"}
 
@@ -1320,6 +1383,24 @@ async def handle_webhook_alarm(request: web.Request) -> web.Response:
         bundle_lines.append(f"메시지: {event_message[:120]}")
     bundle = "\n".join(bundle_lines)
 
+    # ── Async mode: callback_url 또는 "async": true 필드가 있으면 즉시 202 반환 ──
+    callback_url = str(body.get("callback_url") or "")
+    async_mode = bool(callback_url) or bool(body.get("async"))
+    if async_mode:
+        job_id = str(uuid.uuid4())
+        _evict_old_jobs()
+        _webhook_jobs[job_id] = {"status": "pending", "created_at": time.time()}
+        await _get_webhook_queue().put({
+            "job_id": job_id,
+            "bundle": bundle,
+            "msg_length_limit": msg_length_limit,
+            "template_message": template_message,
+            "callback_url": callback_url,
+        })
+        logger.info("webhook_alarm async accepted: job_id=%s", job_id)
+        return web.json_response({"job_id": job_id, "status": "accepted"}, status=202)
+
+    # ── Sync mode (기존 동작) ─────────────────────────────────────────────────
     try:
         message = await generate_alarm_message(bundle, msg_length_limit)
     except Exception:
@@ -1338,16 +1419,26 @@ async def handle_webhook_alarm(request: web.Request) -> web.Response:
     })
 
 
+async def handle_webhook_job(request: web.Request) -> web.Response:
+    """GET /api/v1/webhook/alarm/jobs/{job_id} — 비동기 job 상태 폴링."""
+    job_id = request.match_info["job_id"]
+    job = _webhook_jobs.get(job_id)
+    if not job:
+        return web.json_response({"error": "job not found"}, status=404)
+    return web.json_response({"job_id": job_id, **job})
+
+
 async def _on_startup(app: web.Application) -> None:
     import asyncio as _asyncio
     ttl = interpret_cache_ttl()
     app["_cache_task"] = _asyncio.create_task(run_cache_scheduler(ttl))
     app["_watchdog_task"] = _asyncio.create_task(run_watchdog())
     app["_hist_analyst_task"] = _asyncio.create_task(run_hist_analyst())
+    app["_webhook_worker_task"] = _asyncio.create_task(_webhook_job_worker())
 
 
 async def _on_cleanup(app: web.Application) -> None:
-    for key in ("_cache_task", "_watchdog_task", "_hist_analyst_task"):
+    for key in ("_cache_task", "_watchdog_task", "_hist_analyst_task", "_webhook_worker_task"):
         task = app.get(key)
         if task and not task.done():
             task.cancel()
@@ -1381,6 +1472,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/v1/security/threat-intel", handle_threat_intel)
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     app.router.add_post("/api/v1/webhook/alarm", handle_webhook_alarm)
+    app.router.add_get("/api/v1/webhook/alarm/jobs/{job_id}", handle_webhook_job)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
     app.router.add_static("/js", STATIC_DIR / "js", name="static_js")

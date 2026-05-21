@@ -71,20 +71,31 @@ curl -s -X POST http://localhost:8088/api/v1/webhook/alarm \
     "event_code":   "0301",
     "event_level":  2,
     "hist_gb":      1,
-    "occur_time":   "2026-05-20 14:30:00",
+    "occur_time":   "2026-05-21 09:00:00",
     "msg_length_limit": 0,
     "template_message": "[긴급] IDC_CORE_RTR_1 CPU이용률초과"
   }' | python3 -m json.tool
 ```
 
-Expected response structure:
+Actual T1 response (2026-05-21):
 ```json
 {
-  "message": "IDC_CORE_RTR_1 (10.1.1.1) CPU 이용률 초과 (0301) 발생. ...",
+  "message": "IDC_CORE_RTR_1(10.1.1.1) CPU 이용률 초과(0301) 현재92% 기준80% 긴급 조치 필요합니다.",
   "fallback_used": false,
-  "meta": {"byte_length_utf8": 75}
+  "meta": {"byte_length_utf8": 110}
 }
 ```
+
+Additional tests: T2 복구(hist_gb=3) → 한 문장 복구 메시지 ✅  
+T3 msg_length_limit=80 → byte_length_utf8: 78 ✅
+
+### Post-test fixes
+
+Initial runs showed EXAONE ignoring "마크다운 없이" in the system prompt:
+
+1. `_SMS_SYSTEM_PROMPT` rewritten with numbered rules + concrete example.
+2. `re.sub(r"[*#\`]", "", text)` post-processing guard added in `generate_alarm_message()`.
+3. `max_tokens`: 80 → 120 to prevent mid-sentence truncation.
 
 ---
 
