@@ -10,6 +10,9 @@ __pycache__/
 .venv/
 venv/
 
+# Node
+node_modules/
+
 # IDE / AI
 .cursor/
 .idea/
@@ -22,6 +25,9 @@ Thumbs.db
 # External subproject (대용량, 별도 관리)
 llama.cpp/
 
+# Hive runtime state (browser logs, internal agent state)
+hive/.hive/
+
 # Logs
 workflows/web_nat_chat/logs/
 *.log
@@ -32,4 +38,8 @@ workflows/nms_alarm_query/data/
 # NAT traces (운영 데이터)
 workflows/nms_alarm_query/nat-traces.jsonl
 
-.png
+# Build artifacts
+*.png
+*.pdf
+/scripts/eval/results/
+tools/*
