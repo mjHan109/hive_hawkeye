@@ -270,3 +270,13 @@ def web_chat_display_model() -> str | None:
             _yaml_model_cache = (path, mtime, parsed)
             return parsed
     return None
+
+
+def webhook_secret() -> str:
+    """웹훅 공유 시크릿 (Bearer 토큰).
+
+    ``WEBHOOK_SECRET`` 환경 변수가 설정되면 webhook 요청의
+    ``Authorization: Bearer <token>`` 헤더를 검증한다.
+    빈 문자열이면 인증 비활성화 (개발·테스트용).
+    """
+    return os.environ.get("WEBHOOK_SECRET", "").strip()

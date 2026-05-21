@@ -17,7 +17,7 @@ from aiohttp import web
 
 from web_nat_chat import config as config_module
 from web_nat_chat.config import error_log_root
-from web_nat_chat.config import interpret_cache_ttl
+from web_nat_chat.config import interpret_cache_ttl, webhook_secret
 from web_nat_chat.config import nat_base_url
 from web_nat_chat.config import nat_chat_path
 from web_nat_chat.config import nat_chat_temperature
@@ -1300,11 +1300,18 @@ def _get_webhook_queue() -> asyncio.Queue:
     return _webhook_job_queue
 
 
+_webhook_event_dedup: dict[str, str] = {}   # event_id → job_id (TTL과 함께 정리)
+
+
 def _evict_old_jobs() -> None:
     now = time.time()
-    stale = [k for k, v in list(_webhook_jobs.items()) if now - v.get("created_at", 0) > _WEBHOOK_JOB_TTL]
-    for k in stale:
+    stale_jobs = [k for k, v in list(_webhook_jobs.items()) if now - v.get("created_at", 0) > _WEBHOOK_JOB_TTL]
+    for k in stale_jobs:
         del _webhook_jobs[k]
+    # dedup 스토어도 같이 정리 (job이 없어진 event_id 제거)
+    stale_evts = [eid for eid, jid in list(_webhook_event_dedup.items()) if jid not in _webhook_jobs]
+    for eid in stale_evts:
+        del _webhook_event_dedup[eid]
 
 
 async def _webhook_job_worker() -> None:
@@ -1352,8 +1359,22 @@ _HIST_GB_LABEL = {1: "발생", 2: "변경", 3: "복구"}
 _LEVEL_LABEL = {1: "긴급(L1)", 2: "높음(L2)", 3: "보통(L3)", 4: "낮음(L4)"}
 
 
+def _check_webhook_auth(request: web.Request) -> bool:
+    """WEBHOOK_SECRET이 설정된 경우 Authorization: Bearer <token> 헤더 검증."""
+    secret = webhook_secret()
+    if not secret:
+        return True  # 미설정 시 인증 비활성화
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return False
+    return auth[len("Bearer "):].strip() == secret
+
+
 async def handle_webhook_alarm(request: web.Request) -> web.Response:
     """POST /api/v1/webhook/alarm — NC_NOTI 알람 이벤트 → AI 문자/메일 본문 생성."""
+    if not _check_webhook_auth(request):
+        return web.json_response({"error": "Unauthorized"}, status=401)
+
     try:
         body = await request.json()
     except Exception:
@@ -1383,6 +1404,25 @@ async def handle_webhook_alarm(request: web.Request) -> web.Response:
         bundle_lines.append(f"메시지: {event_message[:120]}")
     bundle = "\n".join(bundle_lines)
 
+    # ── Idempotency: event_id 중복 요청은 기존 job/결과 반환 ─────────────────
+    event_id = str(body.get("event_id") or "")
+    if event_id:
+        _evict_old_jobs()
+        existing_job_id = _webhook_event_dedup.get(event_id)
+        if existing_job_id:
+            existing_job = _webhook_jobs.get(existing_job_id)
+            if existing_job:
+                logger.info("webhook dedup hit: event_id=%s job_id=%s", event_id, existing_job_id)
+                if existing_job.get("status") == "done":
+                    return web.json_response({
+                        "message": existing_job["message"],
+                        "fallback_used": existing_job.get("fallback_used", False),
+                        "meta": existing_job.get("meta", {}),
+                        "job_id": existing_job_id,
+                        "deduplicated": True,
+                    })
+                return web.json_response({"job_id": existing_job_id, "status": existing_job["status"], "deduplicated": True}, status=202)
+
     # ── Async mode: callback_url 또는 "async": true 필드가 있으면 즉시 202 반환 ──
     callback_url = str(body.get("callback_url") or "")
     async_mode = bool(callback_url) or bool(body.get("async"))
@@ -1390,6 +1430,8 @@ async def handle_webhook_alarm(request: web.Request) -> web.Response:
         job_id = str(uuid.uuid4())
         _evict_old_jobs()
         _webhook_jobs[job_id] = {"status": "pending", "created_at": time.time()}
+        if event_id:
+            _webhook_event_dedup[event_id] = job_id
         await _get_webhook_queue().put({
             "job_id": job_id,
             "bundle": bundle,
@@ -1412,11 +1454,18 @@ async def handle_webhook_alarm(request: web.Request) -> web.Response:
             "meta": {"byte_length_utf8": len(fallback.encode("utf-8"))},
         })
 
-    return web.json_response({
+    result_payload = {
         "message": message,
         "fallback_used": False,
         "meta": {"byte_length_utf8": len(message.encode("utf-8"))},
-    })
+    }
+    if event_id:
+        sync_job_id = str(uuid.uuid4())
+        _webhook_jobs[sync_job_id] = {
+            "status": "done", "created_at": time.time(), **result_payload,
+        }
+        _webhook_event_dedup[event_id] = sync_job_id
+    return web.json_response(result_payload)
 
 
 async def handle_webhook_job(request: web.Request) -> web.Response:
