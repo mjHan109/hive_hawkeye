@@ -31,7 +31,7 @@ from web_nat_chat.fast_path import (
 )
 from web_nat_chat.agent_watchdog import run_watchdog
 from web_nat_chat.agent_hist_analyst import run_hist_analyst
-from web_nat_chat.interpret import generate_alarm_message, try_interpret_tier
+from web_nat_chat.interpret import enrich_bundle_for_webhook, generate_alarm_message, try_interpret_tier
 from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
 from web_nat_chat.judgment_logger import log_operator_action, load_operator_actions, _ID_RE
 from web_nat_chat.phi3_router import phi3_route
@@ -1403,6 +1403,9 @@ async def handle_webhook_alarm(request: web.Request) -> web.Response:
     if event_message:
         bundle_lines.append(f"메시지: {event_message[:120]}")
     bundle = "\n".join(bundle_lines)
+
+    # ── DB 보강: 장비별 미복구 알람 + 이력 추가 (실패 시 무시) ──────────────
+    bundle = await enrich_bundle_for_webhook(bundle, machine_ip)
 
     # ── Idempotency: event_id 중복 요청은 기존 job/결과 반환 ─────────────────
     event_id = str(body.get("event_id") or "")

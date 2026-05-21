@@ -191,6 +191,72 @@ def _fetch_bundle_compact() -> tuple[str, int]:
     return bundle, total_rows
 
 
+def _fetch_device_context_sync(machine_ip: str) -> str:
+    """MCH_IP 기준으로 장비 미복구 알람 + 최근 24h 이력을 조회해 번들 보충 텍스트 반환.
+
+    DB 조회 실패 시 빈 문자열 반환 (webhook 처리 중단 없음).
+    """
+    from nms_alarm_query.nms_db.session import get_engine
+    from sqlalchemy import text as _text
+    from datetime import datetime, timedelta, timezone
+
+    if not machine_ip:
+        return ""
+
+    try:
+        engine = get_engine()
+        window_start = datetime.now(timezone.utc) - timedelta(hours=24)
+
+        with engine.connect() as conn:
+            # 미복구 알람 (EVENT_STATE)
+            active_rows = conn.execute(_text("""
+                SELECT es.EVENT_LEVEL, es.EVENT_CD, es.EVENT_MSG, es.LAST_OCCUR_DT,
+                       ec.CD_NM_EN
+                FROM NMC_DB.EVENT_STATE es
+                LEFT JOIN NMS_DB.EVENT_CD_INFO ec ON es.EVENT_CD = ec.CD_ID
+                WHERE es.MCH_IP = :ip AND es.EVENT_LEVEL > 0
+                ORDER BY es.EVENT_LEVEL ASC, es.LAST_OCCUR_DT DESC
+                LIMIT 3
+            """), {"ip": machine_ip}).fetchall()
+
+            # 최근 이력 (EVENT_HIST)
+            hist_rows = conn.execute(_text("""
+                SELECT EVENT_LEVEL, EVENT_CD, EVENT_MSG, OCCUR_DT
+                FROM NMC_DB.EVENT_HIST
+                WHERE MCH_IP = :ip AND EVENT_LEVEL IN (1, 2)
+                  AND OCCUR_DT >= :ws
+                ORDER BY OCCUR_DT DESC
+                LIMIT 3
+            """), {"ip": machine_ip, "ws": window_start}).fetchall()
+
+        parts: list[str] = []
+        if active_rows:
+            items = [
+                f"L{r[0]} {r[4] or r[2] or r[1]}({r[1]}) {_fmt_ts_short(r[3])}"
+                for r in active_rows
+            ]
+            parts.append("[장비Active] " + " | ".join(items))
+        if hist_rows:
+            items = [
+                f"L{r[0]} {_compact_event_msg(r[2])}({r[1]}) {_fmt_ts_short(r[3])}"
+                for r in hist_rows
+            ]
+            parts.append(f"[장비이력24h {len(hist_rows)}건] " + " | ".join(items))
+        return "\n".join(parts)
+    except Exception:
+        logger.debug("_fetch_device_context_sync failed for ip=%s", machine_ip)
+        return ""
+
+
+async def enrich_bundle_for_webhook(bundle: str, machine_ip: str) -> str:
+    """webhook 번들에 장비별 DB 컨텍스트를 비동기로 보충한다."""
+    loop = asyncio.get_event_loop()
+    ctx = await loop.run_in_executor(None, _fetch_device_context_sync, machine_ip)
+    if ctx:
+        return bundle + "\n" + ctx
+    return bundle
+
+
 def _annotate_bundle(bundle: str) -> str:
     """이력 라인을 분석해 코드-사이드 [패턴]/[근본원인] 힌트를 번들 끝에 추가한다.
 
