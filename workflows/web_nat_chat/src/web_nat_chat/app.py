@@ -1350,7 +1350,10 @@ def _pick_auto_reply(prompt: str, options: list[str]) -> str | None:
     for opt in options:
         if "stop" not in opt.lower():
             return opt
-    return options[0] if options else None
+    if options:
+        return options[0]
+    # Free-text fallback: tell queen to summarize available info and finish
+    return "현재 가능한 정보를 바탕으로 요약 보고서를 작성하고 완료해주세요."
 
 
 async def _inject_queen_chat(session_id: str, message: str) -> None:

@@ -85,25 +85,26 @@ Hive 정상 완료        →                           {"fallback_used": false,
 | Hive trigger 성공 | `POST /api/sessions/{id}/trigger` 200 | ✅ `hive/alarm: triggered exec=... session=...` |
 | 세션 만료 후 trigger 404 | fallback + 세션 리셋 | ✅ `trigger failed (HTTP 404) — fallback; reset session` |
 | fallback → direct LLM | `fallback_used: true`, HTTP 200 | ✅ 648 bytes 응답 |
+| OpenAI queen (gpt-4o-mini) 전체 경로 | `fallback_used: false`, `meta.source: "hive"` | ✅ 250 bytes 응답, Hive 경로 정상 완료 |
+| nat_chat 60초 타임아웃 → auto-reply 에스컬레이션 | queen → `respond` 완료 | ✅ 3회 타임아웃 후 auto-reply 주입 → `respond` 완료 |
 
 ---
 
 ## Known Limits
 
 ### 환경 제약 (현 테스트 환경)
-- **Anthropic API 키 미설정**: nms_alarm_agent의 `respond`/`error-notify` 노드가 Hive queen LLM(Claude API)을 사용하며, 유효한 API 키가 없으면 `litellm.AuthenticationError` 발생 → worker_failed 처리됨
-- **NAT 컨텍스트 오버플로**: llama-server `n_ctx` 한도로 nat-query 노드의 NAT 호출이 `422 context too large` 실패 가능
-- **nat_chat 60초 타임아웃**: nat-query 노드 내 nat_chat MCP 툴이 60초 타임아웃으로 실패 시 queen이 3회 재시도 후 escalation
+- **NAT 컨텍스트 오버플로**: EXAONE n_ctx 증가(2048→4096) 후에도 nat_chat MCP 툴이 60초 타임아웃 발생 → queen이 3회 재시도 후 `respond` 노드에서 에러 요약으로 완료
+- **nat_chat 60초 타임아웃**: EXAONE CPU 전용 추론 속도(~78s/req)로 인해 60s 타임아웃 빈번 발생; NAT 쿼리 결과 없이 에러 메시지만 반환
 
 ### 설계 제약
 - **직렬화**: `_hive_exec_lock`으로 세션 내 실행이 직렬화됨 → 동시 요청 시 큐 대기 발생
 - **인터랙티브 queen**: auto-approval 인젝션은 queen 응답 내용에 의존 — 새 프롬프트 패턴이 나오면 `_pick_auto_reply` 업데이트 필요
 - **메모리 세션**: `_hive_session_id`는 서버 재시작 시 초기화됨 — 다음 요청 시 재발견
 
-### 완전한 Hive 경로를 위한 필요 조건
-1. Hive 서버에 유효한 `ANTHROPIC_API_KEY` 설정 (또는 로컬 EXAONE으로 all 노드 구성)
-2. NAT llama-server `n_ctx` 증가 (현재 ~2048, 최소 4096 권장)
-3. nms_alarm_agent queen이 자동 실행(non-interactive) 모드로 전환
+### 완전한 NAT 쿼리를 위한 필요 조건
+1. NAT llama-server `n_ctx` 증가 완료 (2048→4096) ✅
+2. Hive queen LLM OpenAI gpt-4o-mini 전환 완료 ✅
+3. EXAONE CPU 추론 속도 개선 또는 GPU 활성화 (`-ngl` > 0) → nat_chat 60s 타임아웃 해결 필요
 
 ---
 

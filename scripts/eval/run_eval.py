@@ -12,6 +12,12 @@
 
   # 유형별 필터
   python scripts/eval/run_eval.py --type complex_fault
+
+  # eval 완료 후 GPT-4o judge 자동 실행
+  python scripts/eval/run_eval.py --judge
+
+  # judge 모델 지정
+  python scripts/eval/run_eval.py --judge --judge-model gpt-4o
 """
 
 from __future__ import annotations
@@ -166,11 +172,23 @@ async def main(args: argparse.Namespace) -> None:
         json.dump(results, f, ensure_ascii=False, indent=2, default=str)
     print(f"\n결과 저장: {out_path}")
 
+    # GPT-4o judge 자동 실행
+    if args.judge:
+        print(f"\nGPT-4o judge 실행 중 (model={args.judge_model})...")
+        import subprocess
+        subprocess.run(
+            [sys.executable, str(Path(__file__).parent / "judge.py"),
+             str(out_path), "--model", args.judge_model],
+            check=False,
+        )
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true", help="LLM 호출 없이 번들/기준만 출력")
     parser.add_argument("--scenario", help="특정 시나리오 ID만 실행 (예: E-01)")
     parser.add_argument("--type", help="유형 필터 (예: complex_fault)")
+    parser.add_argument("--judge", action="store_true", help="eval 완료 후 GPT-4o judge 자동 실행")
+    parser.add_argument("--judge-model", default="gpt-4o-mini", help="judge 모델 (기본 gpt-4o-mini)")
     args = parser.parse_args()
     asyncio.run(main(args))
