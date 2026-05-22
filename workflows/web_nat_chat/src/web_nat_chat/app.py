@@ -36,6 +36,21 @@ from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
 from web_nat_chat.judgment_logger import log_operator_action, load_operator_actions, _ID_RE
 from web_nat_chat.phi3_router import phi3_route
 
+
+def _load_model_confidence() -> dict:
+    """Load pre-computed model confidence from eval results. Returns default dict on failure."""
+    try:
+        _conf_path = Path(__file__).resolve().parents[4] / "scripts" / "eval" / "results" / "model_confidence.json"
+        if _conf_path.exists():
+            import json as _json
+            data = _json.loads(_conf_path.read_text(encoding="utf-8"))
+            return data
+    except Exception:
+        pass
+    return {"models": {}, "default_confidence": 81}
+
+_MODEL_CONFIDENCE = _load_model_confidence()
+
 # ---------------------------------------------------------------------------
 # Semantic Router — intent → specialized NAT instance
 # ---------------------------------------------------------------------------
@@ -472,7 +487,12 @@ def _judgment_to_audit_record(obj: dict, idx: int, op_action: dict | None = None
         "verificationPass": v_pass,
         "verificationTotal": v_total,
         "hash": obj.get("hash", ""),
-        "confidence": 100 if obj.get("model") == "rule-based" else 81,
+        "confidence": (
+            100 if obj.get("model") == "rule-based"
+            else _MODEL_CONFIDENCE.get("models", {}).get(
+                obj.get("model", ""), {}
+            ).get("confidence", _MODEL_CONFIDENCE.get("default_confidence", 81))
+        ),
         "inputSummary": input_summary,
         "aiOutput": ai_output,
         "verificationChecks": checks,
