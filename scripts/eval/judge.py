@@ -251,6 +251,44 @@ async def main(args: argparse.Namespace) -> None:
     _print_summary(judged_results)
 
 
+async def main_all(args: argparse.Namespace) -> None:
+    """--all 모드: 미채점 파일 전부 일괄 처리."""
+    api_key = _load_api_key()
+    model = args.model
+    files = sorted(RESULTS_DIR.glob("eval_*.json"))
+    files = [f for f in files if "_judged" not in f.name]
+    # 이미 채점된 파일 건너뜀
+    todo = [f for f in files if not f.with_name(f.stem + "_judged.json").exists()]
+    skip = len(files) - len(todo)
+    print(f"전체 {len(files)}개 파일 | 이미 채점됨 {skip}개 | 처리 대상 {len(todo)}개")
+
+    sem = asyncio.Semaphore(5)  # OpenAI 동시 요청 제한
+
+    async def _process_file(path: Path) -> None:
+        async with sem:
+            with open(path, encoding="utf-8") as f:
+                results = json.load(f)
+            scored = []
+            async with httpx.AsyncClient() as client:
+                for result in results:
+                    judged = await judge_scenario(client, api_key, model, result, False)
+                    scored.append(judged)
+                    _append_dataset(judged)
+            out = path.with_name(path.stem + "_judged.json")
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump(scored, f, ensure_ascii=False, indent=2, default=str)
+            valids = [r for r in scored if "gpt4o" in r and "error" not in r.get("gpt4o", {})]
+            if valids:
+                avg = sum(r["gpt4o"]["overall"] for r in valids) / len(valids)
+                print(f"  ✅ {path.name} → overall 평균 {avg:.1f} ({len(valids)}건)")
+
+    tasks = [_process_file(f) for f in todo]
+    await asyncio.gather(*tasks)
+
+    total = sum(1 for _ in open(DATASET_PATH) if _.strip()) if DATASET_PATH.exists() else 0
+    print(f"\n완료. dataset.jsonl 누적: {total}건")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="GPT-4o eval judge")
     parser.add_argument(
@@ -264,5 +302,10 @@ if __name__ == "__main__":
         help="Judge 모델 (기본 gpt-4o-mini, 정밀 채점은 gpt-4o)",
     )
     parser.add_argument("--verbose", action="store_true", help="항목별 점수 상세 출력")
+    parser.add_argument("--all", dest="all_files", action="store_true",
+                        help="미채점 eval 파일 전부 일괄 처리")
     args = parser.parse_args()
-    asyncio.run(main(args))
+    if args.all_files:
+        asyncio.run(main_all(args))
+    else:
+        asyncio.run(main(args))
