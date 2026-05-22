@@ -1281,6 +1281,262 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
 
 
 # ---------------------------------------------------------------------------
+# Hive Integration  (POST /api/v1/hive/alarm)
+# Routes NC_NOTI alarm payload through Hive nms_alarm_agent graph.
+# Falls back to direct LLM if Hive is unavailable or times out.
+# ---------------------------------------------------------------------------
+_HIVE_BASE_URL = os.environ.get("HIVE_BASE_URL", "http://127.0.0.1:8787")
+_HIVE_AGENT_PATH = os.environ.get("HIVE_AGENT_PATH", "exports/nms_alarm_agent")
+_HIVE_EXEC_TIMEOUT = 300        # seconds total wait for Hive execution
+_HIVE_POLL_INTERVAL = 3.0       # seconds between polls
+_HIVE_TERMINAL_NODES = frozenset(["respond", "error-notify"])
+
+_hive_session_id: str | None = None
+_hive_exec_lock: asyncio.Lock | None = None
+
+
+def _get_hive_exec_lock() -> asyncio.Lock:
+    global _hive_exec_lock
+    if _hive_exec_lock is None:
+        _hive_exec_lock = asyncio.Lock()
+    return _hive_exec_lock
+
+
+async def _ensure_hive_session() -> str | None:
+    """Return a session_id with nms_alarm_agent loaded (reuse or create)."""
+    global _hive_session_id
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
+            r = await client.get(f"{_HIVE_BASE_URL}/api/sessions")
+            if r.status_code == 200:
+                for s in r.json().get("sessions", []):
+                    if "nms_alarm" in s.get("agent_path", "") and s.get("has_worker"):
+                        _hive_session_id = s["session_id"]
+                        logger.info("hive: found existing session %s", _hive_session_id)
+                        return _hive_session_id
+            r2 = await client.post(
+                f"{_HIVE_BASE_URL}/api/sessions",
+                json={"agent_path": _HIVE_AGENT_PATH},
+            )
+            if r2.status_code in (200, 201):
+                _hive_session_id = r2.json()["session_id"]
+                logger.info("hive: created session %s", _hive_session_id)
+                return _hive_session_id
+    except Exception:
+        logger.debug("hive: session init unavailable")
+    return None
+
+
+def _pick_auto_reply(prompt: str, options: list[str]) -> str | None:
+    """Return the best auto-reply for a queen interactive prompt.
+
+    Priority:
+      1. Proceed/run options ("run it", "run with", "query")
+      2. Graceful finish ("report", "finish", "worker report")
+      3. Retry
+      4. First non-stop option
+    """
+    for opt in options:
+        ol = opt.lower()
+        if any(k in ol for k in ("run it", "run with", "query")):
+            return opt
+    for opt in options:
+        ol = opt.lower()
+        if any(k in ol for k in ("report", "finish")):
+            return opt
+    for opt in options:
+        if "retry" in opt.lower():
+            return opt
+    for opt in options:
+        if "stop" not in opt.lower():
+            return opt
+    return options[0] if options else None
+
+
+async def _inject_queen_chat(session_id: str, message: str) -> None:
+    """Send a chat message to the Hive queen (auto-approval helper)."""
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
+            await client.post(
+                f"{_HIVE_BASE_URL}/api/sessions/{session_id}/chat",
+                json={"message": message},
+            )
+        logger.info("hive: auto-injected queen reply: %s", message[:80])
+    except Exception as e:
+        logger.debug("hive: queen chat injection failed: %s", e)
+
+
+async def _poll_hive_terminal(session_id: str, start_offset: int) -> dict | None:
+    """Read events.jsonl from start_offset until a terminal worker_completed appears.
+
+    Auto-injects responses to queen interactive prompts so the workflow
+    proceeds without operator intervention.
+    Returns the output dict from the terminal node, or None on timeout.
+    """
+    events_path = Path.home() / ".hive" / "queen" / "session" / session_id / "events.jsonl"
+    deadline = time.time() + _HIVE_EXEC_TIMEOUT
+    injected_prompts: set[str] = set()  # dedup: don't inject same prompt twice
+
+    while time.time() < deadline:
+        await asyncio.sleep(_HIVE_POLL_INTERVAL)
+        try:
+            with events_path.open(encoding="utf-8") as f:
+                f.seek(start_offset)
+                for raw in f:
+                    raw = raw.strip()
+                    if not raw:
+                        continue
+                    try:
+                        ev = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+
+                    ev_type = ev.get("type", "")
+                    data = ev.get("data", {})
+
+                    # Terminal: worker graph completed or failed at terminal node
+                    if (
+                        ev_type in ("worker_completed", "worker_failed")
+                        and data.get("worker_id") in _HIVE_TERMINAL_NODES
+                    ):
+                        return data.get("output") or {}
+
+                    # Queen waiting for operator approval — auto-inject
+                    if ev_type == "client_input_requested":
+                        prompt = str(data.get("prompt") or "")
+                        options = data.get("options") or []
+                        key = (prompt + "|" + ",".join(options))[:120]
+                        if key not in injected_prompts:
+                            injected_prompts.add(key)
+                            reply = _pick_auto_reply(prompt, options)
+                            if reply:
+                                asyncio.create_task(
+                                    _inject_queen_chat(session_id, reply)
+                                )
+        except OSError:
+            pass
+    return None
+
+
+async def handle_hive_alarm(request: web.Request) -> web.Response:
+    """POST /api/v1/hive/alarm — NC_NOTI alarm → Hive nms_alarm_agent → enriched message."""
+    global _hive_session_id
+
+    if not _check_webhook_auth(request):
+        return web.json_response({"error": "Unauthorized"}, status=401)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "JSON 본문이 필요합니다."}, status=400)
+
+    machine_name = str(body.get("machine_name") or "")
+    machine_ip = str(body.get("machine_ip") or "")
+    machine_group = str(body.get("machine_group") or "")
+    machine_type = str(body.get("machine_type") or "")
+    event_name = str(body.get("event_name") or "")
+    event_message = str(body.get("event_message") or "")
+    event_code = str(body.get("event_code") or "")
+    event_level = int(body.get("event_level") or 0)
+    hist_gb = int(body.get("hist_gb") or 1)
+    occur_time = str(body.get("occur_time") or "")
+    msg_length_limit = int(body.get("msg_length_limit") or 0)
+
+    status_text = _HIST_GB_LABEL.get(hist_gb, "발생")
+    level_label = _LEVEL_LABEL.get(event_level, f"L{event_level}")
+
+    bundle_lines = [f"[알람{status_text}] {occur_time}", f"장비: {machine_name} ({machine_ip})"]
+    if machine_group:
+        bundle_lines.append(f"그룹: {machine_group} / 타입: {machine_type}")
+    bundle_lines.append(f"이벤트: {event_name} (코드:{event_code}) {level_label}")
+    if event_message:
+        bundle_lines.append(f"메시지: {event_message[:120]}")
+    bundle = "\n".join(bundle_lines)
+
+    bundle = await enrich_bundle_for_webhook(bundle, machine_ip)
+
+    execution_id: str = "?"
+    output: dict | None = None
+
+    async with _get_hive_exec_lock():
+        # Discover or create Hive session
+        session_id = _hive_session_id or await _ensure_hive_session()
+        if not session_id:
+            logger.warning("hive/alarm: no Hive session — fallback direct LLM")
+            msg = await generate_alarm_message(bundle, msg_length_limit)
+            return web.json_response({
+                "message": msg, "fallback_used": True,
+                "meta": {"source": "direct_llm_no_hive", "byte_length_utf8": len(msg.encode())},
+            })
+
+        # Record events file offset so we only scan new events after trigger
+        events_path = Path.home() / ".hive" / "queen" / "session" / session_id / "events.jsonl"
+        try:
+            start_offset = events_path.stat().st_size
+        except OSError:
+            start_offset = 0
+
+        user_query = f"다음 알람 정보를 분석하고 현재 NMS 장비 상태를 조회해주세요:\n{bundle}"
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+                tr = await client.post(
+                    f"{_HIVE_BASE_URL}/api/sessions/{session_id}/trigger",
+                    json={
+                        "entry_point_id": "default",
+                        "input_data": {"user_query": user_query},
+                        "session_state": {},
+                    },
+                )
+                if tr.status_code != 200:
+                    raise RuntimeError(f"HTTP {tr.status_code}")
+                execution_id = tr.json().get("execution_id", "?")
+        except Exception as e:
+            logger.warning("hive/alarm: trigger failed (%s) — fallback; reset session", e)
+            _hive_session_id = None  # stale session — rediscover on next call
+            msg = await generate_alarm_message(bundle, msg_length_limit)
+            return web.json_response({
+                "message": msg, "fallback_used": True,
+                "meta": {"source": "direct_llm_trigger_fail", "byte_length_utf8": len(msg.encode())},
+            })
+
+        logger.info("hive/alarm: triggered exec=%s session=%s", execution_id, session_id)
+        output = await _poll_hive_terminal(session_id, start_offset)
+
+    if output is None:
+        logger.warning("hive/alarm: timeout exec=%s — fallback", execution_id)
+        msg = await generate_alarm_message(bundle, msg_length_limit)
+        return web.json_response({
+            "message": msg, "fallback_used": True,
+            "meta": {"source": "direct_llm_hive_timeout", "byte_length_utf8": len(msg.encode())},
+        })
+
+    hive_msg = str(output.get("summary") or output.get("error_message") or "")
+    if not hive_msg:
+        logger.warning("hive/alarm: empty output — fallback")
+        hive_msg = await generate_alarm_message(bundle, msg_length_limit)
+        return web.json_response({
+            "message": hive_msg, "fallback_used": True,
+            "meta": {"source": "direct_llm_empty_output", "byte_length_utf8": len(hive_msg.encode())},
+        })
+
+    if msg_length_limit > 0:
+        enc = hive_msg.encode("utf-8")
+        if len(enc) > msg_length_limit:
+            hive_msg = enc[:msg_length_limit].decode("utf-8", errors="ignore").strip()
+
+    return web.json_response({
+        "message": hive_msg,
+        "fallback_used": False,
+        "meta": {
+            "source": "hive",
+            "execution_id": execution_id,
+            "session_id": session_id,
+            "byte_length_utf8": len(hive_msg.encode("utf-8")),
+        },
+    })
+
+
+# ---------------------------------------------------------------------------
 # NC_NOTI Webhook  (POST /api/v1/webhook/alarm)
 # NC_NOTI calls this endpoint to get AI-generated SMS/mail body text.
 # Known limit: NC_NOTI client timeout is 2–3 s; EXAONE CPU inference takes
@@ -1525,6 +1781,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/v1/analytics/infra-detections", handle_infra_detections)
     app.router.add_post("/api/v1/webhook/alarm", handle_webhook_alarm)
     app.router.add_get("/api/v1/webhook/alarm/jobs/{job_id}", handle_webhook_job)
+    app.router.add_post("/api/v1/hive/alarm", handle_hive_alarm)
     # index.html 이 <link href="css/..."> / <script src="js/..."> 로 참조 — 별도 라우트 없으면 404
     app.router.add_static("/css", STATIC_DIR / "css", name="static_css")
     app.router.add_static("/js", STATIC_DIR / "js", name="static_js")
