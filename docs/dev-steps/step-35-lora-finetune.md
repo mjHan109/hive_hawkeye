@@ -99,6 +99,68 @@ python llama.cpp/convert_hf_to_gguf.py scripts/finetune/merged \
 
 ---
 
+## OpenAI Fine-tuning (`openai_finetune.py`) — EXAONE 비교 기준선
+
+GPU 없이 즉시 실행 가능. **gpt-4o-mini를 NMS 도메인 파인튜닝**하여
+base gpt-4o-mini vs FT gpt-4o-mini 비교로 "도메인 특화 효과"를 수치화.
+
+### 비용 추정
+
+| 항목 | 수치 |
+|------|------|
+| 학습 데이터 | 400건 × ~300 토큰 = ~120K 토큰 |
+| gpt-4o-mini 학습 비용 | ~$3/1M 토큰 × 3 epoch ≈ **$1.1** |
+| eval 비교 (21건 × 2 모델) | ~$0.01 |
+
+### 실행 흐름
+
+```bash
+export OPENAI_API_KEY=sk-...
+
+# 1. 학습 (비동기 — 10분~1시간 소요)
+python scripts/finetune/openai_finetune.py train --epochs 3
+
+# 2. 완료 확인
+python scripts/finetune/openai_finetune.py status --job-id ftjob-xxxxx
+
+# 3. base vs FT 21개 eval 비교
+python scripts/finetune/openai_finetune.py eval --model ft:gpt-4o-mini-2024-07-18:org::xxxxx
+```
+
+### 결과 저장 위치
+
+| 파일 | 내용 |
+|------|------|
+| `scripts/finetune/ft_state.json` | job_id, ft_model_id, 완료 시각 |
+| `scripts/eval/results/ft_compare_{ts}.json` | 시나리오별 base vs FT 점수 |
+| `scripts/eval/results/dataset.jsonl` | 두 모델 응답 누적 |
+
+### 기대 효과
+
+- NMS 규칙(긴급/미복구/Remediation 인용) 준수율 향상
+- 도메인 한국어 품질 개선
+- EXAONE 파인튜닝 대비 "API 기반 FT"의 품질 차이 파악 가능
+
+> **주의**: 파인튜닝 모델은 OpenAI 호스팅 — 로컬 EXAONE 대체 불가.
+> 비교 실험 및 벤치마크 목적으로만 활용.
+
+### 실행 결과 (TODO — OPENAI_API_KEY 설정 후 채울 것)
+
+```
+base gpt-4o-mini overall: ?
+FT   gpt-4o-mini overall: ?
+차이: ?
+
+항목                   base   FT
+clarity                ?      ?
+urgency_accuracy       ?      ?
+actionability          ?      ?
+completeness           ?      ?
+korean_quality         ?      ?
+```
+
+---
+
 ## 실 DB 연동 (`batch_db_eval.py`)
 
 ```bash
