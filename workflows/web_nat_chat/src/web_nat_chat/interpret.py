@@ -13,11 +13,26 @@ import asyncio
 import json
 import logging
 import re
+import sys
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from web_nat_chat.config import analyze_llm_base_url, analyze_llm_model_name, nat_chat_temperature
+
+# RAG retrieve — optional; silently disabled if store not built yet
+_RAG_PATH = Path(__file__).resolve().parents[4] / "scripts" / "rag"
+if str(_RAG_PATH) not in sys.path:
+    sys.path.insert(0, str(_RAG_PATH))
+try:
+    from retrieve import get_context as _rag_get_context  # type: ignore[import]
+    _RAG_AVAILABLE = True
+except ImportError:
+    _RAG_AVAILABLE = False
+
+    def _rag_get_context(query: str, top_k: int = 3) -> str:  # type: ignore[misc]
+        return ""
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +71,19 @@ _SYSTEM_PROMPT = (
     "7. [Active] none이면 현재 이상 없는 상태. 이력이 있으면 이력을 요약하고 '현재 복구/해소' 명시. "
     "이력도 없으면 '현재 이상 없음'만 답변. 번들에 없는 장비명·수치는 절대 생성 금지.\n"
     "8. [Remediation] 섹션이 있으면 해당 이벤트 코드의 조치 방법을 반드시 언급하세요. "
-    "없으면 '담당자 확인 요망'으로 조치 방향을 명시하세요."
+    "없으면 '담당자 확인 요망'으로 조치 방향을 명시하세요.\n"
+    "9. 답변 마지막에 반드시 다음 형식으로 권장 조치를 출력하세요 (알람이 없으면 생략):\n"
+    "[권장 조치]\n"
+    "1. (즉시 확인할 장비/포트/링크)\n"
+    "2. (운영 절차 — 백업 경로 전환, 재시작 등)\n"
+    "3. (에스컬레이션 또는 모니터링 지속 여부)\n"
+    "각 항목은 번들에 있는 실제 장비명·이벤트코드 기반으로 작성하세요. 없는 정보를 만들지 마세요."
+)
+
+
+_ACTIONS_RE = re.compile(
+    r"\[권장\s*조치\]\s*\n((?:\d+\..+\n?)+)",
+    re.MULTILINE,
 )
 
 # 컴팩트 번들 상한 (DB 건수) — 프롬프트 토큰 최소화
@@ -373,6 +400,20 @@ async def generate_alarm_message(bundle: str, msg_length_limit: int = 0) -> str:
     return text
 
 
+def parse_actions(text: str) -> list[str]:
+    """Extract recommended actions from LLM reply containing [권장 조치] section."""
+    m = _ACTIONS_RE.search(text)
+    if not m:
+        return []
+    raw = m.group(1)
+    actions = []
+    for line in raw.splitlines():
+        line = re.sub(r"^\d+\.\s*", "", line).strip()
+        if line:
+            actions.append(line)
+    return actions
+
+
 async def _llm_interpret(user_text: str, bundle: str) -> str:
     """POST to analysis LLM directly (bypasses NAT ReAct). English response."""
     base = analyze_llm_base_url()
@@ -381,7 +422,13 @@ async def _llm_interpret(user_text: str, bundle: str) -> str:
     temp = nat_chat_temperature()
 
     annotated = _annotate_bundle(bundle)
-    user_msg = f"{annotated}\n\n[Question] {user_text}"
+
+    # RAG: 이벤트코드/장비명 관련 참조 문서를 컨텍스트 앞에 주입 (없으면 빈 문자열)
+    rag_ctx = _rag_get_context(user_text, top_k=3)
+    if rag_ctx:
+        logger.info("RAG context injected (%d chars)", len(rag_ctx))
+
+    user_msg = f"{rag_ctx}{annotated}\n\n[Question] {user_text}" if rag_ctx else f"{annotated}\n\n[Question] {user_text}"
     payload = {
         "model": model,
         "messages": [
@@ -389,7 +436,7 @@ async def _llm_interpret(user_text: str, bundle: str) -> str:
             {"role": "user", "content": user_msg},
         ],
         "temperature": temp,
-        "max_tokens": 350,
+        "max_tokens": 500,
     }
 
     async with _get_llm_lock():

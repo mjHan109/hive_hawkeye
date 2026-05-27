@@ -31,25 +31,23 @@ from web_nat_chat.fast_path import (
 )
 from web_nat_chat.agent_watchdog import run_watchdog
 from web_nat_chat.agent_hist_analyst import run_hist_analyst
-from web_nat_chat.interpret import enrich_bundle_for_webhook, generate_alarm_message, try_interpret_tier
+from web_nat_chat.interpret import enrich_bundle_for_webhook, generate_alarm_message, try_interpret_tier, parse_actions
 from web_nat_chat.interpret_cache import get_cached_summary, run_cache_scheduler
 from web_nat_chat.judgment_logger import log_operator_action, load_operator_actions, _ID_RE
 from web_nat_chat.phi3_router import phi3_route
 
 
+_CONF_PATH = Path(__file__).resolve().parents[4] / "scripts" / "eval" / "results" / "model_confidence.json"
+
 def _load_model_confidence() -> dict:
     """Load pre-computed model confidence from eval results. Returns default dict on failure."""
     try:
-        _conf_path = Path(__file__).resolve().parents[4] / "scripts" / "eval" / "results" / "model_confidence.json"
-        if _conf_path.exists():
+        if _CONF_PATH.exists():
             import json as _json
-            data = _json.loads(_conf_path.read_text(encoding="utf-8"))
-            return data
+            return _json.loads(_CONF_PATH.read_text(encoding="utf-8"))
     except Exception:
         pass
     return {"models": {}, "default_confidence": 81}
-
-_MODEL_CONFIDENCE = _load_model_confidence()
 
 # ---------------------------------------------------------------------------
 # Semantic Router — intent → specialized NAT instance
@@ -489,9 +487,9 @@ def _judgment_to_audit_record(obj: dict, idx: int, op_action: dict | None = None
         "hash": obj.get("hash", ""),
         "confidence": (
             100 if obj.get("model") == "rule-based"
-            else _MODEL_CONFIDENCE.get("models", {}).get(
+            else _load_model_confidence().get("models", {}).get(
                 obj.get("model", ""), {}
-            ).get("confidence", _MODEL_CONFIDENCE.get("default_confidence", 81))
+            ).get("confidence", _load_model_confidence().get("default_confidence", 81))
         ),
         "inputSummary": input_summary,
         "aiOutput": ai_output,
@@ -1020,7 +1018,28 @@ async def handle_ai_ops_trust(request: web.Request) -> web.Response:
         })
 
     overall = round(sum(r["trustScore"] for r in result) / len(result))
-    return web.json_response({"data": result, "days": days, "overall": overall})
+
+    conf = _load_model_confidence()
+    eval_confidence = conf.get("default_confidence", None)
+
+    # eval_loop alert 상태 확인
+    alert_file = _CONF_PATH.parent / "eval_loop_alert.txt"
+    eval_alert: str | None = None
+    try:
+        if alert_file.exists():
+            parts = alert_file.read_text().strip().split()
+            if len(parts) == 2:
+                eval_alert = parts[0]  # "WARN" or "CRIT"
+    except Exception:
+        pass
+
+    return web.json_response({
+        "data": result,
+        "days": days,
+        "overall": overall,
+        "evalConfidence": eval_confidence,
+        "evalAlert": eval_alert,
+    })
 
 
 async def handle_infra_detections(request: web.Request) -> web.Response:
@@ -1174,7 +1193,11 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
             if it_reply is not None:
                 it_ms = round((time.perf_counter() - it_t0) * 1000)
                 logger.info("phi3-router analysis→interpret-tier ok: elapsed_ms=%s", it_ms)
-                return web.json_response({"reply": it_reply, "meta": {"elapsed_ms": it_ms, "model": "phi3+analyze"}})
+                return web.json_response({
+                    "reply": it_reply,
+                    "actions": parse_actions(it_reply),
+                    "meta": {"elapsed_ms": it_ms, "model": "phi3+analyze"},
+                })
 
         elif phi3_intent == "unknown":
             logger.info("phi3-router→unknown: falling through to NAT (elapsed_ms=%s)", phi3_ms)
@@ -1188,7 +1211,11 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
     if it_reply is not None:
         it_ms = round((time.perf_counter() - it_t0) * 1000)
         logger.info("interpret-tier ok: elapsed_ms=%s", it_ms)
-        return web.json_response({"reply": it_reply, "meta": {"elapsed_ms": it_ms, "model": "interpret"}})
+        return web.json_response({
+            "reply": it_reply,
+            "actions": parse_actions(it_reply),
+            "meta": {"elapsed_ms": it_ms, "model": "interpret"},
+        })
 
     url = _route_nat_url(last_user_text)
     logger.info("router → %s (query: %s)", url, last_user_text[:60])
